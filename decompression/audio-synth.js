@@ -162,18 +162,19 @@
     var now = audio.currentTime;
     var isJelly = material === 'jelly' || material === 'jelly-crisp' || material === 'holo-crisp';
     var isVelvet = material === 'velvet';
-    var startFreq = isJelly ? 220 + p * 60 : isVelvet ? 125 + p * 25 : 155 + p * 45;
-    var endFreq = isJelly ? 105 : 68;
-    playTone(audio, now, 0.11 + p * 0.06, 'sine', startFreq, endFreq, 0.14 + p * 0.16);
+    var startFreq = isJelly ? 235 + p * 68 : isVelvet ? 118 + p * 22 : 148 + p * 46;
+    var endFreq = isJelly ? 96 : isVelvet ? 56 : 64;
+    playTone(audio, now, 0.13 + p * 0.07, 'sine', startFreq, endFreq, 0.16 + p * 0.16);
+    playTone(audio, now, 0.09, 'triangle', startFreq * 0.55, 48, 0.07 + p * 0.07);
     playNoiseBurst(
       audio,
       now,
-      0.08 + p * 0.06,
+      0.085 + p * 0.06,
       'lowpass',
-      isVelvet ? 560 + p * 400 : 780 + p * 900,
-      260,
-      isJelly ? 1.8 : 0.9,
-      0.08 + p * 0.12
+      isVelvet ? 520 + p * 360 : isJelly ? 920 + p * 980 : 740 + p * 860,
+      220,
+      isJelly ? 2.1 : 1.0,
+      0.075 + p * 0.11
     );
     return true;
   }
@@ -199,12 +200,45 @@
     if (p < 0.08) return false;
     var now = audio.currentTime;
     var isJelly = material === 'jelly' || material === 'jelly-crisp' || material === 'holo-crisp';
-    var f0 = isJelly ? 175 : 138;
-    var f1 = (isJelly ? 345 : 240) + p * 85;
-    playTone(audio, now, 0.13 + p * 0.08, 'sine', f0, f1, 0.09 + p * 0.12);
-    if (isJelly && p > 0.35) {
-      playTone(audio, now + 0.045, 0.1, 'triangle', 290, 420 + p * 60, 0.04 + p * 0.05);
+    var f0 = isJelly ? 165 : 132;
+    var f1 = (isJelly ? 375 : 245) + p * 95;
+    playTone(audio, now, 0.14 + p * 0.09, 'sine', f0, f1, 0.1 + p * 0.12);
+    if (p > 0.28) {
+      playTone(audio, now + 0.05, 0.11, 'sine', f1 * 0.72, f1 * 1.12, 0.045 + p * 0.045);
     }
+    if (isJelly && p > 0.32) {
+      playTone(audio, now + 0.11, 0.1, 'triangle', 260, 410 + p * 70, 0.032 + p * 0.04);
+    }
+    return true;
+  }
+
+  function playBurst(intensity, material) {
+    var audio = ensureContext();
+    if (!audio || audio.state !== 'running') return false;
+    var p = clamp01(intensity);
+    var now = audio.currentTime;
+    var isJelly = material === 'jelly' || material === 'jelly-crisp' || material === 'holo-crisp';
+    // Juicy rubber/jelly pop
+    playTone(audio, now, 0.14, 'sine', isJelly ? 360 : 280, 62, 0.26 + p * 0.08);
+    playTone(audio, now + 0.01, 0.085, 'triangle', 620, 120, 0.14 + p * 0.06);
+    playNoiseBurst(audio, now, 0.09, 'bandpass', 1400, 380, 1.4, 0.22 + p * 0.1);
+    // Wet jelly droplet splashes
+    var drops = 6;
+    for (var i = 0; i < drops; i += 1) {
+      var delay = 0.025 + i * 0.024 + Math.random() * 0.018;
+      var baseF = 380 + Math.random() * 520;
+      playTone(audio, now + delay, 0.055 + Math.random() * 0.03, 'sine', baseF, baseF * 1.85, 0.065 * (1 - i * 0.1));
+    }
+    return true;
+  }
+
+  function playCoalesce() {
+    var audio = ensureContext();
+    if (!audio || audio.state !== 'running') return false;
+    var now = audio.currentTime;
+    playTone(audio, now, 0.19, 'sine', 160, 420, 0.14);
+    playTone(audio, now + 0.075, 0.16, 'sine', 290, 560, 0.09);
+    playTone(audio, now + 0.145, 0.14, 'triangle', 420, 640, 0.055);
     return true;
   }
 
@@ -281,6 +315,8 @@
     playRelease: playRelease,
     playCrackTick: playCrackTick,
     playShatter: playShatter,
+    playBurst: playBurst,
+    playCoalesce: playCoalesce,
     playUnlock: playUnlock,
     playSwitch: playSwitch
   };

@@ -162,15 +162,38 @@
   }
 
   function updateShellStatus() {
+    els.shellStatus.classList.remove('is-cracked', 'is-broken', 'is-bursting', 'is-coalescing');
+    if (state.burstPhase === 'shattered') {
+      els.shellStatus.hidden = false;
+      els.shellStatus.classList.add('is-bursting');
+      els.shellStatusText.textContent = '捏爆啦！碎块弹飞中';
+      return;
+    }
+    if (state.burstPhase === 'coalescing') {
+      els.shellStatus.hidden = false;
+      els.shellStatus.classList.add('is-coalescing');
+      els.shellStatusText.textContent = '果冻回凝中...';
+      return;
+    }
     if (!activeItem.hasShell) {
-      els.shellStatus.hidden = true;
+      if (state.burstStress >= 0.45) {
+        els.shellStatus.hidden = false;
+        els.shellStatus.classList.add('is-cracked');
+        els.shellStatusText.textContent = '快要捏爆啦！';
+      } else {
+        els.shellStatus.hidden = true;
+      }
       return;
     }
     els.shellStatus.hidden = false;
-    els.shellStatus.classList.remove('is-cracked', 'is-broken');
     if (state.shellState === 'broken') {
-      els.shellStatus.classList.add('is-broken');
-      els.shellStatusText.textContent = '脆壳已碎 · 回凝中';
+      if (state.burstStress >= 0.45) {
+        els.shellStatus.classList.add('is-bursting');
+        els.shellStatusText.textContent = '继续按！快捏爆啦';
+      } else {
+        els.shellStatus.classList.add('is-broken');
+        els.shellStatusText.textContent = '脆壳已碎 · 可继续捏爆';
+      }
     } else if (state.shellStage >= 2) {
       els.shellStatus.classList.add('is-cracked');
       els.shellStatusText.textContent = '快要碎啦！';
@@ -414,6 +437,26 @@
     updateShellStatus();
   }
 
+  function handleBurstFeedback() {
+    save.shatters += 1;
+    if (typeof AudioSynth.playBurst === 'function') {
+      AudioSynth.playBurst(0.95, activeItem.material);
+    } else {
+      AudioSynth.playShatter(0.95);
+    }
+    AudioSynth.vibrate([32, 20, 28, 18]);
+    addProgress(20);
+    updateShellStatus();
+  }
+
+  function handleCoalesceFeedback() {
+    if (typeof AudioSynth.playCoalesce === 'function') {
+      AudioSynth.playCoalesce();
+    }
+    AudioSynth.vibrate(12);
+    updateShellStatus();
+  }
+
   function getCanvasCoords(ev) {
     var rect = els.canvas.getBoundingClientRect();
     return {
@@ -446,10 +489,14 @@
       AudioSynth.playPress(res.intensity, activeItem.material);
       AudioSynth.vibrate(res.intensity > 0.72 ? 14 : 9);
       registerSquishCount(Date.now(), pt.x, pt.y, 12 + Math.round(res.intensity * 6));
-      if (res.shattered) {
+      if (res.bursted) {
+        handleBurstFeedback();
+      } else if (res.shattered) {
         handleShatterFeedback();
       } else if (res.crackedStage > 0) {
         AudioSynth.playCrackTick(res.intensity);
+        updateShellStatus();
+      } else {
         updateShellStatus();
       }
     }
@@ -468,7 +515,9 @@
       dragProgressAccum = 0;
       addProgress(5);
     }
-    if (res.shattered) {
+    if (res.bursted) {
+      handleBurstFeedback();
+    } else if (res.shattered) {
       handleShatterFeedback();
     } else if (res.crackedStage > 0) {
       AudioSynth.playCrackTick(res.intensity);
@@ -600,12 +649,22 @@
     var dt = (ts - lastTime) / 1000;
     lastTime = ts;
     var holdRes = Physics.step(state, dt);
-    if (holdRes.shattered) {
+    if (holdRes.bursted) {
+      handleBurstFeedback();
+    } else if (holdRes.shattered) {
       handleShatterFeedback();
+    } else if (holdRes.coalesced) {
+      handleCoalesceFeedback();
     } else if (holdRes.crackedStage > 0) {
       AudioSynth.playCrackTick(0.68);
       updateShellStatus();
-    } else if (activeItem.hasShell && state.shellState === 'intact' && els.shellStatus.classList.contains('is-broken')) {
+    } else if (
+      (state.burstPhase === 'coalescing' && !els.shellStatus.classList.contains('is-coalescing')) ||
+      (state.burstPhase === 'whole' && (els.shellStatus.classList.contains('is-bursting') || els.shellStatus.classList.contains('is-coalescing'))) ||
+      (state.burstPhase === 'whole' && state.burstStress >= 0.45 && els.shellStatus.hidden) ||
+      (state.burstPhase === 'whole' && !activeItem.hasShell && state.burstStress < 0.45 && !els.shellStatus.hidden) ||
+      (activeItem.hasShell && state.shellState === 'intact' && els.shellStatus.classList.contains('is-broken'))
+    ) {
       updateShellStatus();
     }
 
