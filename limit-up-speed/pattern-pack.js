@@ -1,7 +1,8 @@
 (() => {
   'use strict';
 
-  // Relative quotes are hundredths of one percentage point. Time is in 10 ms ticks.
+  // Quotes are hundredths of one percentage point. The engine maps script positions
+  // 0–550 to one 30-second session.
   // A third field of "gap" marks the first afternoon quote.
   function day(open, close, points, preview) {
     return { open, close, points, preview };

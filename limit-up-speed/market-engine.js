@@ -2,14 +2,16 @@
   'use strict';
 
   const RULES = 'five-day-v1';
-  const DAY = 600;
-  const OPEN = 60;
-  const CLOSE = 550;
-  const TOTAL = 5 * DAY;
+  const DAY = 3000; // 30 seconds at 10 ms per tick.
+  const SOURCE_OPEN = 60;
+  const SOURCE_CLOSE = 550;
+  const SAMPLES_PER_SECOND = 60;
+  const CANDLE_TICKS = 80;
   const CAPITAL = 10000;
   const UPPER = 1000;
   const LOWER = -1000;
-  const beats = [[65, 1], [95, 1], [125, 2]];
+  const dayTick = time => Math.round(time * DAY / SOURCE_CLOSE);
+  const beats = [[dayTick(65), 1], [dayTick(95), 1], [dayTick(125), 2]];
   const percent = value => (value >= 0 ? '+' : '') + (value / 100).toFixed(2) + '%';
   const points = value => (value > 0 ? '+' : '') + value.toLocaleString('en-US');
   const dayName = day => '第' + '一二三四五'[day] + '天';
@@ -41,15 +43,15 @@
     return sample && typeof sample.id === 'string' && typeof sample.name === 'string' &&
       typeof sample.group === 'string' && typeof sample.shape === 'string' &&
       Array.isArray(sample.days) && sample.days.length === 5 && sample.days.every((day, index) => {
-        if (!day || !isQuote(day.open) || !isQuote(day.close) || !ordered(day.points, OPEN, CLOSE - 1) ||
-            day.points[0][0] !== OPEN) return false;
+        if (!day || !isQuote(day.open) || !isQuote(day.close) || !ordered(day.points, SOURCE_OPEN, SOURCE_CLOSE - 1) ||
+            day.points[0][0] !== SOURCE_OPEN) return false;
         if (index !== 0) return true;
         const [entry] = day.points;
         const firstBoard = day.points.find(point => point[1] === UPPER);
         return day.close === UPPER && entry[1] >= 750 && entry[1] < UPPER &&
-          (!firstBoard || firstBoard[0] - OPEN >= 130) &&
+          (!firstBoard || firstBoard[0] - SOURCE_OPEN >= 130) &&
           (day.open < 750
-            ? ordered(day.preview, 1, OPEN - 1) && day.preview.every(point => point[1] < 750)
+            ? ordered(day.preview, 1, SOURCE_OPEN - 1) && day.preview.every(point => point[1] < 750)
             : day.open === entry[1]);
       });
   }
@@ -113,11 +115,39 @@
     };
   }
 
+  function playback(day) {
+    const anchors = (day.preview || []).concat(day.points).map(([time, quote, kind]) => [dayTick(time), quote, kind]);
+    const points = [[0, day.open]];
+    for (let index = 0; index < anchors.length; index++) {
+      const [at, quote, kind] = anchors[index];
+      const before = points[points.length - 1][1];
+      const nextTime = index + 1 < anchors.length ? anchors[index + 1][0] : DAY;
+      // The queue resolves when a limit releases. Ease from that first off-limit quote.
+      const release = !kind && Math.abs(before) === UPPER && quote !== before &&
+        Math.abs(quote) !== UPPER && nextTime > at;
+      if (release) {
+        points.push([at, before - Math.sign(before), 'release']);
+        points.push([at + Math.min(60, Math.floor((nextTime - at) / 2)), quote]);
+      } else {
+        points.push([at, quote, kind]);
+      }
+    }
+    points.push([DAY, day.close, 'close']);
+    return points;
+  }
+
   function quoteAt(current, next, tick) {
-    if (!next || next[0] <= current[0] || next[2] === 'gap' ||
-        Math.abs(current[1]) === UPPER || Math.abs(next[1]) === UPPER) return current[1];
-    const fraction = (tick - current[0]) / (next[0] - current[0]);
-    return Math.round(current[1] + (next[1] - current[1]) * fraction);
+    const [from, start] = current;
+    const [to, end, kind] = next;
+    if (kind === 'gap' || kind === 'release' || (kind === 'close' && Math.abs(start) === UPPER) || start === end) return start;
+    const p = (tick - from) / (to - from);
+    const pace = end === UPPER ? Math.pow(p, 1.3) : p;
+    const smooth = pace * pace * (3 - 2 * pace);
+    const seconds = tick / 100;
+    const wave = Math.sin(seconds * 8.7 + from) * 0.56 + Math.sin(seconds * 17.1 + from) * 0.22;
+    const swing = Math.min(52, Math.abs(end - start) / 5);
+    const trend = start + (end - start) * smooth + Math.sin(p * Math.PI) * swing * wave;
+    return Math.max(LOWER + 1, Math.min(UPPER - 1, Math.round(trend)));
   }
 
   function create(sample, batch) {
@@ -125,11 +155,11 @@
     const inputs = [];
     const days = [];
     let active = 0;
-    let elapsed = 0;
     let dayIndex = 0;
     let tick = 0;
-    let day, q, previousClose, cursor, lastPoint, trace, markers;
-    let board, boardCount, skipped, dayBuy, daySale, status, fastUntil, touchedUpper, heavenEarth;
+    let day, q, previousClose, anchors, cursor, samples, trace, candles, markers;
+    let board, boardCount, dayBuy, daySale, status, touchedUpper, heavenEarth;
+    let oneWord, closed, openingNote;
     let cash = CAPITAL;
     let position = null;
     let order = null;
@@ -150,13 +180,26 @@
     const price = quote => previousClose * (1 + quote / 10000);
     const equity = () => cash + (position ? position.units * price(q) : 0);
 
-    function report(kind, message) {
+    function report(kind, message, gain) {
       status = message;
-      receipts.push({ kind, message, day: dayIndex, tick, at: elapsed });
+      receipts.push({ kind, message, day: dayIndex, tick, at: active, gain });
     }
 
-    function plot(at, quote, kind) {
-      trace.push({ tick: at, q: quote, kind });
+    function plot(kind) {
+      trace.push({ tick, q, kind });
+    }
+
+    function sampleQuote(kind) {
+      const index = Math.floor(Math.min(tick, DAY - 1) / CANDLE_TICKS);
+      const candle = candles[index];
+      if (candle && kind !== 'gap') {
+        candle.high = Math.max(candle.high, q);
+        candle.low = Math.min(candle.low, q);
+        candle.close = q;
+      } else {
+        candles[index] = { tick, open: q, high: q, low: q, close: q };
+      }
+      plot(kind);
     }
 
     function buy(quote, kind, message) {
@@ -184,7 +227,7 @@
       sale = { day: dayIndex, price: exit, response: null };
       daySale = true;
       markers.push({ tick, q: quote, side: 'sell' });
-      report('sell', (opening ? '预约开盘卖出 ' : '已卖出 ') + percent(quote) + ' · ' + points(gain) + ' 分');
+      report('sell', (opening ? '按预约卖出 ' : '已卖出 ') + percent(quote) + ' · ' + points(gain) + ' 分', gain);
     }
 
     function trackAfterSale() {
@@ -201,29 +244,25 @@
       boardCount++;
     }
 
-    function setQuote(quote, kind) {
+    function setQuote(quote) {
       const before = q;
-      if (Math.abs(before) !== UPPER && Math.abs(quote) === UPPER && !kind) plot(tick, before);
       if (before === UPPER && quote !== UPPER) {
-        plot(tick, before);
-        if (order) buy(UPPER, 'break-fill', '排到 +10.00% · 现 ' + percent(quote));
-        else if (board) report('open-board', tick - board.start >= 25 ? '炸板 · 恢复交易' : '触板回落');
+        if (order) buy(UPPER, 'break-fill', '涨停打开，排单按 +10.00% 成交');
+        else if (board) report('open-board', '涨停打开，可以交易了');
         if (position) position.sawBreak = true;
         board = null;
       }
       if (before === LOWER && quote !== LOWER) {
-        plot(tick, before);
-        if (position && position.day !== dayIndex) report('unlocked', '跌停打开 · 现在可卖');
+        if (position && position.day !== dayIndex) report('unlocked', '跌停打开，现在可以卖');
       }
       q = quote;
       if (quote === UPPER) {
         touchedUpper = true;
-        if (!board) startBoard(tick === OPEN && day.open === UPPER);
+        if (!board) startBoard(tick === 0);
       }
       if (quote === LOWER) {
         if (touchedUpper) heavenEarth = true;
       }
-      plot(tick, q, kind || (Math.abs(before) === UPPER && before !== q ? 'jump' : undefined));
     }
 
     function begin(index, base) {
@@ -232,20 +271,27 @@
       day = sample.days[index];
       previousClose = base;
       q = day.open;
-      cursor = 0;
-      lastPoint = [0, q];
+      anchors = playback(day);
+      cursor = 1;
+      samples = 1;
       trace = [];
+      candles = [];
       markers = [];
-      plot(0, q, 'open');
+      sampleQuote('open');
       board = null;
       boardCount = 0;
-      skipped = 0;
-      fastUntil = -1;
+      if (q === UPPER) startBoard(true);
+      oneWord = isOneWord(day);
+      closed = false;
       dayBuy = false;
       daySale = false;
       touchedUpper = q === UPPER;
       heavenEarth = false;
-      status = q === 0 ? '平开' : (q < 0 ? '低开 ' : '高开 ') + percent(q);
+      const opening = q === 0 ? '平开' : (q < 0 ? '低开 ' : '高开 ') + percent(q);
+      openingNote = (index ? '隔夜' : '今日') + opening + '，' + (position ? '持仓带入' : '空仓开盘');
+      status = position ? '昨天的仓位，今天可以卖' : '现在可以按当前价买入';
+      if (q === LOWER) status = position ? '跌停，暂时卖不出' : '开盘跌停';
+      if (q === UPPER) status = position ? '开盘涨停，持仓可以卖' : '开盘涨停，可以排队买入';
       if (position) {
         position.sawBreak = false;
         if (position.reserved) {
@@ -265,7 +311,7 @@
       const remaining = order.ahead;
       expired = expired === null ? remaining : Math.min(expired, remaining);
       order = null;
-      report('expired', '差 ' + remaining + ' 格 · 今天没排到');
+      report('expired', '收盘还差 ' + remaining + ' 位，排单已取消');
       return remaining;
     }
 
@@ -281,7 +327,8 @@
     function closeDay() {
       const unfilled = expireOrder();
       q = day.close;
-      plot(tick, q, 'close');
+      sampleQuote('close');
+      closed = true;
       trackAfterSale();
       const value = Math.round(equity());
       const change = value - (days.length ? days[days.length - 1].value : CAPITAL);
@@ -297,15 +344,9 @@
       const held = Boolean(position);
       const action = dayBuy ? (daySale ? '卖→买' : '买') : daySale ? '卖' : held ? '拿' : '空';
       days.push({ q, value, change, sealed, held, action, unfilled });
-      if (unfilled === null) {
-        const closeLabel = isOneWord(day) ? (sealed ? '一字涨停' : '一字跌停')
-          : sealed ? (boardCount > 1 ? '回封' : '收板') : q === LOWER ? '收跌停' : '收盘';
-        const holdLabel = held && sealed && position.sawBreak ? ' · 扛住回封'
-          : held && position.boards >= 2 ? ' · 拿住 ' + position.boards + ' 板' : '';
-        report('close', closeLabel + ' · ' + points(change) + ' 分' + holdLabel);
-      } else if (isOneWord(day) && sealed) {
-        status = '一字封住 · 差 ' + unfilled + ' 格没排到';
-      }
+      const account = held ? position.reserved ? '持仓过夜，已预约开盘卖出' : dayIndex === 4 ? '持仓按收盘价估值'
+        : '持仓带到明天' : unfilled === null ? '空仓' : '差 ' + unfilled + ' 位没排到';
+      report('close', '今日 ' + points(change) + ' 分 · ' + account);
     }
 
     function complete() {
@@ -319,76 +360,60 @@
         title: titleFor(score), story: story || summary };
     }
 
-    function opening() {
-      if (dayIndex === 0 && day.open < 750) {
-        for (const point of day.preview) {
-          if (point[0] === tick) {
-            q = point[1];
-            plot(tick, q, 'preview');
-          }
-        }
-      }
-    }
-
     function queueBeat() {
       if (!board || !order) return;
       const beat = beats.find(entry => tick - board.start === entry[0]);
       if (!beat || order.at >= tick) return;
       order.ahead -= beat[1];
-      if (order.ahead <= 0) buy(UPPER, 'fill', '排到 +10.00% · 今天买入');
+      if (order.ahead <= 0) buy(UPPER, 'fill', '排到了，按 +10.00% 买入');
     }
 
     function fastForward() {
-      if (Math.abs(q) !== UPPER || skipped >= 305) return;
-      const start = board ? board.start : flatStart;
-      // A board with fills keeps at least 1.10 s after its last possible fill.
-      const delay = board && board.depth < 8 ? 235 : 150;
-      if (tick - start !== delay) return;
-      const change = day.points.slice(cursor).find(point => point[1] !== q || point[2] === 'gap');
-      const target = Math.min((change ? change[0] : CLOSE) - 35, tick + 305 - skipped);
-      if (target - tick < 50) return;
-      plot(tick, q);
-      plot(target, q, 'fast');
-      skipped += target - tick;
-      while (cursor < day.points.length && day.points[cursor][0] <= target) cursor++;
-      tick = target;
-      elapsed = dayIndex * DAY + tick;
-      fastUntil = tick + 35;
-      if (!order) report('fast', '⏩ 恢复播放');
-    }
-
-    let flatStart = OPEN;
-    function continuous(allowSkip) {
-      while (cursor < day.points.length && day.points[cursor][0] === tick) {
-        const next = day.points[cursor++];
-        if (next[1] === LOWER && (q !== LOWER || tick === OPEN)) flatStart = tick;
-        setQuote(next[1], next[2] || (tick === OPEN ? 'first' : undefined));
-        lastPoint = next;
-        trackAfterSale();
+      report('fast', '快进到今天收盘');
+      plot();
+      // The day is flat. Resolve remaining queue beats in order before closing.
+      if (board && order) {
+        for (const [offset] of beats) {
+          const at = board.start + offset;
+          if (at > tick && at < DAY) {
+            tick = at;
+            queueBeat();
+          }
+        }
       }
-      // An already-resting order meets the market before a new input does.
-      queueBeat();
-      if (allowSkip) fastForward();
-      q = quoteAt(lastPoint, day.points[cursor], tick);
-      trackAfterSale();
+      tick = DAY;
+      plot('fast');
+      closeDay();
     }
 
-    function step(allowSkip) {
-      elapsed++;
+    function step() {
       tick++;
       if (tick === DAY) {
-        if (dayIndex === 4) complete();
-        else begin(dayIndex + 1, price(day.close));
-      } else if (tick < OPEN) opening();
-      else if (tick < CLOSE) continuous(allowSkip);
-      else if (tick === CLOSE) closeDay();
+        closeDay();
+        return;
+      }
+      let plotted = false;
+      while (anchors[cursor][0] === tick) {
+        const [, quote, kind] = anchors[cursor++];
+        if (kind === 'gap') plot();
+        setQuote(quote);
+        sampleQuote(kind);
+        plotted = true;
+      }
+      if (!plotted) setQuote(quoteAt(anchors[cursor - 1], anchors[cursor], tick));
+      queueBeat();
+      trackAfterSale();
+      if (tick * SAMPLES_PER_SECOND >= samples * 100) {
+        if (!plotted) sampleQuote();
+        samples++;
+      }
     }
 
     function advance(activeTick) {
       const target = Math.max(active, Math.floor(activeTick));
-      while (active < target && !finished) {
+      while (active < target && !closed && !finished) {
         active++;
-        step(true);
+        step();
       }
     }
 
@@ -396,36 +421,40 @@
       const make = (id, label, detail, token, side) =>
         ({ id, label, detail, key: dayIndex + '/' + id + '/' + (token || 0), side: side || id });
       if (finished) return make('none', '本局结束', '', 0, 'wait');
-      if (tick < OPEN) return make('none', dayIndex ? '开盘揭晓' : '首攻揭晓',
-        dayIndex ? '开盘后可操作' : '首攻达到 +7.50% 后接手', 0, 'wait');
-      if (tick >= CLOSE) return make('none', '已收盘', dayIndex === 4 ? '正在结算' : '准备进入下一天', 0, 'wait');
-      if (order) return make('cancel', '撤单', '前方还剩 ' + order.ahead + ' 格', order.id, 'queue');
+      if (closed) return dayIndex === 4
+        ? make('summary', '看五日战绩', '五天交易已结束', 0, 'next')
+        : make('next', '下一天开盘', '第 ' + (dayIndex + 2) + ' 天', 0, 'next');
+      if (order) return make('cancel', '撤单', '前面还有 ' + order.ahead + ' 位', order.id, 'queue');
       if (position) {
         if (position.day === dayIndex) {
-          if (dayIndex === 4) return make('finish', '看收盘', '按收盘市值估算 · 今日仓未卖', position.id, 'hold');
+          if (dayIndex === 4) return make('none', '今天买的先持有', '收盘时按市值结算', position.id, 'hold');
           return position.reserved
-            ? make('unreserve', '取消预约', '已预约下一交易日开盘卖', position.id, 'hold')
-            : make('reserve', '预约明早卖', '今天买入 · 不点就继续拿', position.id, 'hold');
+            ? make('unreserve', '取消预约', '已预约明天开盘卖出', position.id, 'hold')
+            : make('reserve', '预约明早卖', '今天买的，明天才能卖', position.id, 'hold');
         }
         if (q === LOWER) return make('none', '等开板', '跌停暂时卖不出', position.id, 'wait');
-        return make('sell', '卖出', dayIndex === 4 ? '不卖则按收盘市值算' : '不点就过夜', position.id);
+        return make('sell', '卖出', dayIndex === 4 ? '继续持有则按收盘价估值' : '继续持有会带到明天', position.id);
       }
       if (q === UPPER) {
         if (dayIndex === 4) return make('none', '等开板', '末日涨停时暂停买入', 0, 'wait');
-        return make('queue', '排板', '开板按涨停价接', board.id, 'queue');
+        return make('queue', '排队买入', '涨停打开时按涨停价成交', board.id, 'queue');
       }
-      return make('buy', '买入', dayIndex === 4 ? '按今天收盘算' : tick >= CLOSE - 60
-        ? '临收盘 · 默认过夜' : '今天买 · 明天可卖');
+      return make('buy', '买入', dayIndex === 4 ? '持有到收盘，按收盘价估值' : '今天买，明天可卖');
+    }
+
+    function skipAction() {
+      return oneWord && !closed ? { id: 'skip', key: dayIndex + '/skip' } : null;
     }
 
     function press(shown, activeTick) {
       advance(activeTick);
       if (!shown || shown.id === 'none') return false;
-      const current = action();
-      inputs.push({ day: dayIndex, tick, active, action: shown.id, key: shown.key, accepted: shown.key === current.key });
-      if (shown.key !== current.key) {
+      const current = shown.id === 'skip' ? skipAction() : action();
+      const accepted = Boolean(current && shown.key === current.key);
+      inputs.push({ day: dayIndex, tick, active, action: shown.id, key: shown.key, accepted });
+      if (!accepted) {
         if (shown.id === 'buy' && shown.key === dayIndex + '/buy/0' && current.id === 'queue') {
-          report('blocked', '已触板 · 可排板');
+          report('blocked', '刚刚涨停，现在可以排队买入');
         }
         return false;
       }
@@ -438,7 +467,7 @@
           break;
         case 'queue':
           order = { id: ++serial, at: tick, ahead: board.depth };
-          report('queue', '已排板 · 前方 ' + order.ahead + ' 格');
+          report('queue', '已排队，前面还有 ' + order.ahead + ' 位');
           break;
         case 'cancel':
           order = null;
@@ -449,26 +478,28 @@
           position.reserved = current.id === 'reserve';
           report(current.id, position.reserved ? '已预约下一交易日开盘卖' : '已取消明早卖出预约');
           break;
-        case 'finish':
-          plot(tick, q);
-          while (tick < CLOSE) step(false);
-          trace[trace.length - 1].kind = 'fast-close';
+        case 'skip':
+          fastForward();
+          break;
+        case 'next':
+          begin(dayIndex + 1, price(day.close));
+          break;
+        case 'summary':
+          complete();
           break;
       }
       return true;
     }
 
     function read() {
-      const waitingText = tick < OPEN ? (dayIndex === 0 ? '首攻预览' : day.open === 0 ? '平开'
-        : (day.open < 0 ? '低开 ' : '高开 ') + percent(day.open)) : tick >= CLOSE ? '今日收盘'
-        : tick < fastUntil ? '⏩ 恢复播放' : q === UPPER ? (tick - board.start >= 25 ? '封住' : '触板')
-        : q === LOWER ? '跌停锁住' : tick >= CLOSE - 100 ? '将收盘' : '盘中';
+      const phase = closed ? '今日收盘' : oneWord ? (q === UPPER ? '一字涨停' : '一字跌停')
+        : tick < 100 ? '开盘' : q === UPPER ? '涨停' : q === LOWER ? '跌停'
+        : tick >= DAY - 300 ? '即将收盘' : '盘中';
       const value = Math.round(equity());
       const depthNames = { 2: '薄', 4: '中', 8: '厚' };
-      return { day: dayIndex, tick, active, elapsed, q, price: price(q), previousClose, value, score: value - CAPITAL, days,
-        phase: waitingText, finished, result, action: action(), trace, markers, status,
-        depth: board && depthNames[board.depth], queued: order && order.ahead,
-        queueStalled: Boolean(order && board && tick - board.start >= 125),
+      return { day: dayIndex, tick, active, q, price: price(q), previousClose, value, score: value - CAPITAL, days,
+        phase, closed, finished, result, action: action(), skip: skipAction(), openingNote, trace, candles, markers, status,
+        depth: !closed && board && depthNames[board.depth], queued: order && order.ahead,
         holding: position && { cost: position.cost, costQ: (position.cost / previousClose - 1) * 10000,
           fresh: position.day === dayIndex, floating: value - Math.round(position.capital) } };
     }
@@ -479,7 +510,7 @@
 
   const pack = window.LimitUpPatternPack;
   const samples = installPack(pack);
-  window.LimitUpEngine = { rules: RULES, total: TOTAL, percent, points, create, samples, practice,
+  window.LimitUpEngine = { rules: RULES, dayTicks: DAY, percent, points, create, samples, practice,
     batch: samples.length ? pack.batch : 'practice', first: samples.length ? pack.first : practice.id,
     picker, installPack };
 })();

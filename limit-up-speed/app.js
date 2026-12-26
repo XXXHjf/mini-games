@@ -22,6 +22,7 @@
   const picker = Engine.picker(Engine.samples, Engine.first, pickingState, Math.random);
   let round;
   let shown;
+  let shownSkip;
   let animation;
   let clockFrom = null;
   let activeMs = 0;
@@ -29,6 +30,7 @@
   let lastSound = -Infinity;
   let renderedDays = -1;
   let resultShown;
+  let clockSecond;
   let storageWrites = Promise.resolve();
 
   ViewportGuard.install();
@@ -47,6 +49,7 @@
     if (value) ui.gameplay.setAttribute('aria-hidden', 'true');
     else ui.gameplay.removeAttribute('aria-hidden');
     trade.tabIndex = value ? -1 : 0;
+    ui.skip.tabIndex = value ? -1 : 0;
     ui.mute.tabIndex = value ? -1 : 0;
   }
 
@@ -60,10 +63,11 @@
       ['buy', 'fill', 'break-fill', 'sell', 'queue', 'unlocked', 'cancel', 'reserve', 'unreserve'].includes(item.kind));
     heard = round.receipts.length;
     if (!latest || latest.day !== frame.day || frame.tick - latest.tick > 30 ||
-        frame.active - lastSound < 80 || AudioEngine.isMuted()) return;
+        frame.active - lastSound < 8 || AudioEngine.isMuted()) return;
     lastSound = frame.active;
     const transaction = ['buy', 'fill', 'break-fill', 'sell'].includes(latest.kind);
-    if (latest.kind === 'sell') AudioEngine.playBuy(1);
+    if (latest.kind === 'sell' && latest.gain > 0) AudioEngine.playProfit(latest.gain / 700);
+    else if (latest.kind === 'sell' && latest.gain < 0) AudioEngine.playLoss();
     else if (transaction) AudioEngine.playBuy(0);
     else AudioEngine.playCountdownTick(false, 5);
     AudioEngine.vibrate(transaction ? 16 : 8);
@@ -94,11 +98,14 @@
 
   function render(frame) {
     shown = frame.action;
+    shownSkip = frame.skip;
+    ui.skip.hidden = !shownSkip;
+    ui.gameplay.dataset.closed = String(frame.closed);
     trade.dataset.side = shown.side;
     trade.setAttribute('aria-disabled', String(shown.id === 'none'));
     text('trade-label', shown.label);
     text('trade-detail', shown.detail);
-    text('clock', (Math.ceil((Engine.total - frame.elapsed) / 10) / 10).toFixed(1));
+    text('clock', (Math.ceil((Engine.dayTicks - frame.tick) / 10) / 10).toFixed(1));
     text('day-count', '第 ' + (frame.day + 1) + ' / 5 天');
     text('phase', frame.phase);
     tone('phase', frame.q, frame.q === 1000);
@@ -106,15 +113,17 @@
     text('change', percent(frame.q).slice(0, -1));
     text('price', frame.price.toFixed(2));
     text('base-price', '昨收 ' + frame.previousClose.toFixed(2));
+    text('opening-note', frame.openingNote);
     text('score', points(frame.score));
     tone('score', frame.score);
-    text('position-label', frame.holding ? (frame.holding.fresh ? '今日买入' : frame.q === -1000 ? '跌停锁仓' : '可卖') :
+    text('position-label', frame.holding ? (frame.closed ? '收盘持仓' :
+      frame.holding.fresh ? '今日买入' : frame.q === -1000 ? '跌停锁仓' : '持仓可卖') :
       frame.queued ? '排队' : '空仓');
     text('position-value', frame.holding ? points(frame.holding.floating) : '—');
     tone('position-value', frame.holding ? frame.holding.floating : 0);
-    text('receipt', frame.queueStalled ? '仍在排 · 可撤' : frame.status);
-    text('depth', frame.depth && frame.tick < 550 ? '模拟封单 · ' + frame.depth : '');
-    ui.chart.classList.toggle('is-sealed', frame.q === 1000 && frame.tick >= 60 && frame.tick < 550);
+    text('receipt', frame.status);
+    text('depth', frame.depth ? '模拟封单 · ' + frame.depth : '');
+    ui.chart.classList.toggle('is-sealed', frame.q === 1000 && !frame.closed);
     if (renderedDays !== frame.days.length) {
       dayStrip(ui.days, frame.days, false);
       renderedDays = frame.days.length;
@@ -160,21 +169,29 @@
     inert(true);
     ui.settlement.hidden = false;
     ui.replay.focus({ preventScroll: true });
-    if (frame.active - lastSound >= 80) AudioEngine.playFinish(result.score > 0);
+    if (frame.active - lastSound >= 8) AudioEngine.playFinish(result.score > 0);
   }
 
   function renderRound() {
     const frame = round.read();
     render(frame);
     playReceipts(frame);
+    const second = Math.ceil((Engine.dayTicks - frame.tick) / 100);
+    if (second !== clockSecond && second > 0 && second <= 3) AudioEngine.playCountdownTick(true, second);
+    clockSecond = second;
+    if (frame.closed) {
+      activeMs = frame.active * 10;
+      clockFrom = null;
+      cancelAnimationFrame(animation);
+    }
     if (frame.finished) showResult(frame);
   }
 
   function tick() {
-    if (document.hidden) return;
+    if (document.hidden || clockFrom === null) return;
     round.advance(visibleTime());
     renderRound();
-    if (!resultShown) animation = requestAnimationFrame(tick);
+    if (clockFrom !== null) animation = requestAnimationFrame(tick);
   }
 
   function start() {
@@ -190,6 +207,7 @@
     clockFrom = document.hidden ? null : performance.now();
     heard = 0;
     lastSound = -Infinity;
+    clockSecond = 30;
     renderedDays = -1;
     resultShown = false;
     text('asset-name', sample.name);
@@ -208,19 +226,23 @@
     if (!document.hidden) animation = requestAnimationFrame(tick);
   }
 
-  function press(trusted) {
+  function press(trusted, action = shown) {
     if (resultShown || document.hidden) return;
     if (trusted && AudioEngine.needsUnlock()) AudioEngine.unlock();
-    const accepted = round.press(shown, visibleTime());
+    const accepted = round.press(action, visibleTime());
     if (accepted) {
       trade.classList.remove('strike');
       void trade.offsetWidth;
       trade.classList.add('strike');
       if (typeof ui.quote.animate === 'function') {
-        ui.quote.animate([{ opacity: 0.74 }, { opacity: 1 }], { duration: 180 });
+        ui.quote.animate([{ filter: 'brightness(1.8)' }, { filter: 'brightness(1)' }], { duration: 220 });
       }
     }
     renderRound();
+    if (accepted && action.id === 'next') {
+      clockFrom = performance.now();
+      animation = requestAnimationFrame(tick);
+    }
   }
 
   const release = event => {
@@ -264,12 +286,17 @@
       // Preserve the most recently visible tick even if suspension delayed this event.
       activeMs = round.read().active * 10;
       clockFrom = null;
-    } else if (!resultShown) {
+    } else if (!round.read().closed && !resultShown) {
       clockFrom = performance.now();
       animation = requestAnimationFrame(tick);
     }
   });
-  window.addEventListener('resize', () => { if (resultShown) render(round.read()); });
+  window.addEventListener('resize', () => { if (clockFrom === null) render(round.read()); });
+
+  ui.skip.addEventListener('click', event => {
+    press(event.isTrusted, shownSkip);
+    trade.focus({ preventScroll: true });
+  });
 
   ui.mute.addEventListener('click', () => {
     const muted = AudioEngine.toggleMute();

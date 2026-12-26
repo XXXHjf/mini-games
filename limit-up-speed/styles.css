@@ -183,6 +183,7 @@
 .chart-header { padding: 9px 10px 0; }
 .chart-header h2 { margin: 0; font-size: 11px; letter-spacing: 0.07em; font-weight: 700; font-weight: 750; color: #d4d8e6; }
 .chart-key { color: var(--muted); font-size: 9px; white-space: nowrap; }
+.opening-note { margin: 5px 10px 0; color: #b9c0d5; font-size: 11px; line-height: 1.3; }
 .plot { flex: 1; min-height: 0; position: relative; }
 .plot canvas { position: absolute; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; display: block; }
 
@@ -418,6 +419,7 @@
 
 .trade-stats { min-height: 29px; gap: 7px; }
 #receipt { min-width: 0; line-height: 1.25; color: #e5dfeb; }
+.gameplay[data-closed="true"] #receipt { color: #ffdaac; font-size: 13px; }
 #depth { flex: none; color: #f6c781; font-size: 10px; white-space: nowrap; }
 .trade-button[data-side="queue"] {
   background: linear-gradient(155deg, #d88e32, #7c4019);
@@ -429,6 +431,23 @@
   border-color: #9696dc;
   box-shadow: inset 0 1px #9e9ed6, 0 5px #24203d;
 }
+.trade-button[data-side="next"] {
+  background: linear-gradient(155deg, #5a59a0, #3d356f);
+  border-color: #a3a2f2;
+  box-shadow: inset 0 1px #aaa8ec, 0 5px #29204b;
+}
+.skip-button {
+  justify-self: end;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid #685063;
+  border-radius: 7px;
+  background: #281e2c;
+  color: #f5dbe2;
+  font: inherit;
+  font-size: 12px;
+}
+.skip-button:active { transform: translateY(2px); }
 .trade-button[data-side="wait"] {
   background: #1e2235;
   color: #dbcfe1;

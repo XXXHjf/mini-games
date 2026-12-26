@@ -21,11 +21,11 @@
     <section class="gameplay" id="gameplay" aria-label="五日模拟对局">
       <header class="game-header" id="game-header">
         <div class="instrument">
-          <h1 class="game-name">30 秒过 5 天，你能拿住几板？</h1>
+          <h1 class="game-name">涨停手速模拟器</h1>
           <div class="instrument-line"><strong id="asset-name"></strong></div>
         </div>
         <div class="header-controls">
-          <div class="clock-box">
+          <div class="clock-box" aria-label="今天剩余时间">
             <span id="clock" role="timer">30.0</span><span class="clock-unit">秒</span>
           </div>
           <button class="mute-button" id="mute" type="button" aria-label="静音" aria-pressed="false" title="静音">
@@ -60,8 +60,9 @@
 
       <section class="chart" id="chart" aria-label="当日模拟走势">
         <div class="chart-header">
-          <h2>当日分时</h2><span class="chart-key" id="base-price">昨收 100.00</span>
+          <h2>当日走势</h2><span class="chart-key" id="base-price">昨收 100.00</span>
         </div>
+        <p class="opening-note" id="opening-note"></p>
         <div class="plot"><canvas id="canvas" role="img" aria-label="当日模拟涨跌幅与成交标记"></canvas></div>
       </section>
 
@@ -69,9 +70,10 @@
         <div class="trade-stats">
           <span id="receipt" aria-live="polite"></span><span id="depth"></span>
         </div>
-        <button class="trade-button" id="trade" type="button" data-side="wait" aria-disabled="true">
-          <span class="trade-label" id="trade-label">首攻揭晓</span>
-          <span class="trade-detail" id="trade-detail">首攻达到 +7.50% 后接手</span>
+        <button class="skip-button" id="skip" type="button" hidden>快进到今天收盘</button>
+        <button class="trade-button" id="trade" type="button" data-side="buy">
+          <span class="trade-label" id="trade-label">买入</span>
+          <span class="trade-detail" id="trade-detail">今天买，明天可卖</span>
         </button>
       </section>
       <footer class="legal" id="legal">模拟积分 · 不构成投资建议</footer>

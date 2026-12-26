@@ -3,6 +3,7 @@
 
   function create(canvas) {
     const context = canvas.getContext('2d');
+    const dayTicks = window.LimitUpEngine.dayTicks;
 
     function draw(frame) {
       if (!context) return;
@@ -22,7 +23,7 @@
       const right = width - 49;
       const top = 19;
       const bottom = Math.max(top + 1, height - 24);
-      const x = tick => left + (right - left) * tick / 600;
+      const x = tick => left + (right - left) * tick / dayTicks;
       const y = q => top + (bottom - top) * (1000 - q) / 2000;
 
       function line(x1, y1, x2, y2, color, weight, dash) {
@@ -55,7 +56,10 @@
         line(left, y(q), right, y(q), color, 1, q === 0 ? [4, 4] : undefined);
         if (q % 1000 === 0) label((q > 0 ? '+' : '') + q / 100 + '%', right + 6, y(q) + 4, '#a3a8bf');
       });
-      [200, 400, 600].forEach(tick => line(x(tick), top, x(tick), bottom, '#252738', 1));
+      [1, 2, 3].forEach(third => {
+        const px = x(dayTicks * third / 3);
+        line(px, top, px, bottom, '#252738', 1);
+      });
       label('开盘', left, height - 7, '#9298b1');
       label('收盘', right, height - 7, '#9298b1', 'right');
 
@@ -68,36 +72,62 @@
           costY < top + 15 ? costY + 15 : costY - 5, '#9ee8f4', 'right');
       }
 
+      const colorOf = q => q === 1000 ? '#ffd17d' : q < 0 ? '#5fe5a1' : '#ff7289';
+      context.globalAlpha = 0.42;
+      const candleWidth = Math.max(2, (right - left) / 70);
+      frame.candles.forEach(candle => {
+        const px = x(candle.tick);
+        const color = candle.close >= candle.open ? '#b84a66' : '#40966c';
+        const openY = y(candle.open);
+        const closeY = y(candle.close);
+        line(px, y(candle.high), px, y(candle.low), color);
+        context.fillStyle = color;
+        context.fillRect(px - candleWidth / 2, Math.min(openY, closeY), candleWidth, Math.max(1, Math.abs(closeY - openY)));
+      });
+      context.globalAlpha = 1;
       const trace = frame.trace;
       let previous = trace[0];
-      const colorOf = q => q === 1000 ? '#ffd17d' : q < 0 ? '#5fe5a1' : '#ff7289';
+      let color = '';
+      function stroke() {
+        if (color) context.stroke();
+        color = '';
+      }
       function segment(point) {
-        const fromX = x(previous.tick);
-        const toX = x(point.tick);
-        const fromY = y(previous.q);
-        const toY = y(point.q);
-        const color = colorOf(point.q);
-        if (point.kind === 'fast') {
-          const middle = (fromX + toX) / 2;
-          line(fromX, fromY, middle - 8, toY, color, 2);
-          line(middle + 8, toY, toX, toY, color, 2);
-          line(middle - 5, toY + 5, middle - 1, toY - 5, '#ffd17d', 1.5);
-          line(middle + 1, toY + 5, middle + 5, toY - 5, '#ffd17d', 1.5);
-        } else if (point.kind === 'gap' || point.kind === 'close' || point.kind === 'fast-close' ||
-            (point.kind === 'first' && frame.day > 0)) {
-          dot(fromX, fromY, 2.2, colorOf(previous.q));
-          dot(toX, toY, 3, color);
-        } else if (point.kind === 'preview' || point.kind === 'first') {
-          line(fromX, fromY, toX, toY, '#727a9b', 1.5);
+        const tint = colorOf(point.q);
+        const px = x(point.tick);
+        const py = y(point.q);
+        if (point.kind === 'gap' || point.kind === 'fast') {
+          stroke();
+          const fromX = x(previous.tick);
+          dot(fromX, y(previous.q), 2.5, colorOf(previous.q));
+          if (point.kind === 'fast') {
+            if (px - fromX < 16) {
+              line(fromX, py, px, py, tint, 1, [3, 4]);
+            } else {
+              const middle = (fromX + px) / 2;
+              line(fromX, py, middle - 7, py, tint, 1, [3, 4]);
+              line(middle + 7, py, px, py, tint, 1, [3, 4]);
+              line(middle - 4, py + 4, middle + 1, py - 4, tint, 1.5);
+              line(middle + 1, py + 4, middle + 6, py - 4, tint, 1.5);
+            }
+          }
+          dot(px, py, 3, tint);
         } else {
-          line(fromX, fromY, toX, toY, color, 2.2);
+          if (color !== tint) {
+            stroke();
+            color = tint;
+            context.strokeStyle = tint;
+            context.lineWidth = 2.2;
+            context.beginPath();
+            context.moveTo(x(previous.tick), y(previous.q));
+          }
+          context.lineTo(px, py);
         }
         previous = point;
       }
-      // Sparse control points are already at most a few per column. Keep their order
-      // and draw even same-tick extremes before placing the live price dot.
-      trace.slice(1).forEach(segment);
-      if (frame.tick >= 60 && frame.tick < 550) segment({ tick: frame.tick, q: frame.q });
+      for (let index = 1; index < trace.length; index++) segment(trace[index]);
+      if (frame.tick > previous.tick) segment({ tick: frame.tick, q: frame.q });
+      stroke();
       frame.markers.forEach(mark => {
         const px = x(mark.tick);
         const py = y(mark.q);
