@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#FCEAE0">
+  <title>脆皮捏捏屋</title>
+  <link rel="stylesheet" href="../shared/mobile-base.css">
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="../shared/viewport-guard.js"></script>
+  <script defer src="../shared/audio-engine.js"></script>
+  <script defer src="../shared/platform-adapter.js"></script>
+  <script defer src="./squish-catalog.js"></script>
+  <script defer src="./audio-synth.js"></script>
+  <script defer src="./squish-physics.js"></script>
+  <script defer src="./squish-renderer.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <main class="mobile-stage squish-stage">
+    <header class="hud-top">
+      <div class="item-meta">
+        <div class="item-title-row">
+          <h1 class="item-name" id="item-name">白桃奶冻</h1>
+          <span class="rarity-pill" id="item-rarity">普通</span>
+        </div>
+        <div class="item-sub-row">
+          <span class="material-chip" id="item-material">软糯Q弹</span>
+          <span class="shell-chip" id="shell-chip">薄糖霜</span>
+        </div>
+      </div>
+
+      <div class="hud-actions">
+        <button class="collection-btn" id="open-collection" type="button" aria-label="打开图鉴">
+          <span class="btn-label">图鉴</span>
+          <strong class="btn-count" id="collection-count">1/8</strong>
+          <span class="unread-dot" id="collection-dot" hidden></span>
+        </button>
+        <button class="mute-btn" id="mute-btn" type="button" aria-label="静音" aria-pressed="false" title="静音">
+          <span class="speaker-icon" aria-hidden="true"><i></i></span>
+        </button>
+      </div>
+    </header>
+
+    <section class="canvas-zone" id="canvas-zone" aria-label="捏压互动区">
+      <canvas id="squish-canvas" role="img" aria-label="可按压变形回弹的软体捏捏"></canvas>
+      <div class="shell-status" id="shell-status" aria-live="polite">
+        <span class="shell-dot" id="shell-dot"></span>
+        <span id="shell-status-text">糖衣完好</span>
+      </div>
+      <div class="toast-msg" id="toast-msg" role="status" aria-live="polite" hidden></div>
+    </section>
+
+    <footer class="bottom-dock">
+      <div class="stats-row">
+        <span class="stat-pill">解压 <b id="stat-squishes">0</b></span>
+        <span class="stat-pill" id="streak-pill">连捏 <b id="stat-streak">0</b></span>
+        <span class="stat-pill">脆裂 <b id="stat-shatters">0</b></span>
+      </div>
+
+      <div class="progress-card">
+        <div class="progress-head">
+          <span class="progress-title" id="progress-title">捏满解锁新款</span>
+          <strong class="progress-pct" id="progress-pct">0%</strong>
+        </div>
+        <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar-wrap">
+          <div class="progress-fill" id="progress-fill"></div>
+        </div>
+      </div>
+
+      <p class="touch-hint" id="touch-hint">单指按压 / 拖拽搓捏 · 用力按捏碎脆皮</p>
+    </footer>
+
+    <!-- Collection Drawer Modal -->
+    <section class="modal-mask" id="collection-modal" role="dialog" aria-modal="true" aria-labelledby="collection-title" hidden>
+      <div class="sheet-panel">
+        <header class="sheet-head">
+          <div>
+            <h2 id="collection-title">捏捏图鉴</h2>
+            <p class="sheet-sub" id="collection-sub">已收集 1 / 8 款 · 点击已解锁款直接切换</p>
+          </div>
+          <button class="close-circle" id="close-collection" type="button" aria-label="关闭图鉴">×</button>
+        </header>
+
+        <div class="rate-strip">
+          <span>普通 48%</span>
+          <span>稀有 28%</span>
+          <span>超稀有 16%</span>
+          <span>隐藏 8%</span>
+        </div>
+
+        <div class="collection-scroll" data-allow-scroll>
+          <div class="collection-grid" id="collection-grid"></div>
+        </div>
+
+        <div class="sheet-foot">
+          <button class="ghost-btn" id="reset-btn" type="button">重置收集进度</button>
+          <button class="ghost-btn danger-btn" id="reset-confirm-btn" type="button" hidden>确认清空重来</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Unlock / Share Card Modal -->
+    <section class="modal-mask unlock-mask" id="unlock-modal" role="dialog" aria-modal="true" aria-labelledby="unlock-name" hidden>
+      <div class="unlock-shell">
+        <div class="share-card" id="share-card">
+          <div class="card-top">
+            <span class="card-kicker" id="card-kicker">解锁新款</span>
+            <span class="card-no" id="card-no">No.01</span>
+          </div>
+          <div class="card-portrait-wrap">
+            <div class="card-glow" id="card-glow"></div>
+            <canvas id="card-portrait" width="168" height="168" aria-label="解锁款式形象"></canvas>
+          </div>
+          <div class="card-rarity-line">
+            <span class="card-rarity-badge" id="card-rarity-badge">普通 · N</span>
+            <span class="card-material-badge" id="card-material-badge">软糯Q弹</span>
+          </div>
+          <h2 class="card-name" id="unlock-name">白桃奶冻</h2>
+          <p class="card-quote" id="card-quote">软到指尖想赖在上面不走，焦虑都被揉成了白桃霜。</p>
+          <div class="card-footer">
+            <span class="card-brand">脆皮捏捏屋</span>
+            <span class="card-collect-tag" id="card-collect-tag">图鉴 1/8</span>
+          </div>
+        </div>
+
+        <div class="unlock-actions">
+          <button class="primary-btn" id="equip-btn" type="button">立即换上它捏</button>
+          <div class="secondary-row">
+            <button class="secondary-btn" id="copy-card-btn" type="button">复制分享文案</button>
+            <button class="secondary-btn" id="close-unlock-btn" type="button">继续捏</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
