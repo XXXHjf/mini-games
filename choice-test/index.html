@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#0F0D18">
+  <title>今日清醒二选一</title>
+  <link rel="stylesheet" href="../shared/mobile-base.css">
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="../shared/viewport-guard.js"></script>
+  <script defer src="../shared/audio-engine.js"></script>
+  <script defer src="../shared/platform-adapter.js"></script>
+  <script defer src="./data.js"></script>
+  <script defer src="./engine.js"></script>
+  <script defer src="./fx-canvas.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <main class="mobile-stage test-stage">
+    <canvas id="fx-canvas" class="fx-canvas" aria-hidden="true"></canvas>
+
+    <!-- 答题主界面：打开即玩，无开始页 -->
+    <section class="quiz-view" id="quiz-view" aria-label="二选一身份测试">
+      <header class="top-bar">
+        <div class="brand-group">
+          <h1 class="brand-title">今日清醒二选一</h1>
+          <span class="brand-sub">打工人搞钱人格速测</span>
+        </div>
+        <div class="top-actions">
+          <span class="step-counter" id="step-counter" aria-live="polite">01 / 10</span>
+          <button class="mute-btn" id="mute-btn" type="button" aria-label="静音" aria-pressed="false" title="静音">
+            <span class="speaker-icon" aria-hidden="true"><i></i></span>
+          </button>
+        </div>
+      </header>
+
+      <div class="progress-wrap" aria-label="答题进度">
+        <div class="progress-track">
+          <div class="progress-fill" id="progress-fill"></div>
+        </div>
+        <div class="progress-ticks" id="progress-ticks" aria-hidden="true"></div>
+      </div>
+
+      <section class="deck-area" id="deck-area" aria-label="当前题目卡片">
+        <div class="card-ghost card-ghost-2" aria-hidden="true"></div>
+        <div class="card-ghost card-ghost-1" aria-hidden="true"></div>
+
+        <article class="question-card" id="question-card" tabindex="0">
+          <div class="timer-track" aria-hidden="true">
+            <div class="timer-fill" id="timer-fill"></div>
+          </div>
+
+          <div class="card-meta">
+            <span class="axis-pill" id="axis-pill">搞钱胆量</span>
+            <span class="timer-badge" id="timer-badge" role="timer">5s</span>
+          </div>
+
+          <div class="card-body">
+            <span class="q-watermark" id="q-watermark" aria-hidden="true">01</span>
+            <h2 class="question-text" id="question-text">题目加载中…</h2>
+            <p class="swipe-hint" id="swipe-hint">左右滑卡，或直接点下方大按钮</p>
+          </div>
+
+          <div class="stamp stamp-left" id="stamp-left" aria-hidden="true">选左边</div>
+          <div class="stamp stamp-right" id="stamp-right" aria-hidden="true">选右边</div>
+        </article>
+      </section>
+
+      <section class="choices-area" id="choices-area" aria-label="选项按钮">
+        <button class="choice-btn choice-left" id="choice-left" type="button" data-side="0">
+          <span class="choice-arrow" aria-hidden="true">←</span>
+          <span class="choice-main" id="choice-left-text">选项 A</span>
+          <span class="choice-sub" id="choice-left-sub"></span>
+        </button>
+        <button class="choice-btn choice-right" id="choice-right" type="button" data-side="1">
+          <span class="choice-arrow" aria-hidden="true">→</span>
+          <span class="choice-main" id="choice-right-text">选项 B</span>
+          <span class="choice-sub" id="choice-right-sub"></span>
+        </button>
+      </section>
+
+      <footer class="tiny-footer">虚拟娱乐 · 自嘲测试 · 非投资建议</footer>
+    </section>
+
+    <!-- 结果晒卡界面 -->
+    <section class="result-view" id="result-view" role="dialog" aria-modal="true" aria-labelledby="result-title" hidden>
+      <div class="result-scroll" id="result-scroll" data-allow-scroll>
+        <article class="share-card" id="share-card" data-theme="surge">
+          <div class="share-card-top">
+            <span class="poster-brand">今日清醒二选一</span>
+            <span class="rarity-pill" id="rarity-pill">稀有度 9.4%</span>
+          </div>
+
+          <div class="poster-hero">
+            <div class="emblem" id="result-emblem" aria-hidden="true"></div>
+            <p class="result-kicker" id="result-kicker">你的当代搞钱人格是</p>
+            <h2 class="result-title" id="result-title">风口冲浪搭子</h2>
+          </div>
+
+          <div class="tag-row" id="result-tags"></div>
+
+          <blockquote class="zinger-box" id="result-quote"></blockquote>
+
+          <div class="axis-summary" id="axis-summary"></div>
+
+          <div class="share-card-foot">
+            <span class="answered-meta" id="answered-meta">作答 10 / 10 题</span>
+            <span class="virtual-note">虚拟娱乐 · 非投资建议</span>
+          </div>
+        </article>
+
+        <div class="result-actions">
+          <button class="action-btn copy-btn" id="copy-btn" type="button">复制晒卡文案</button>
+          <button class="action-btn replay-btn" id="replay-btn" type="button">再测一次 <span aria-hidden="true">↻</span></button>
+        </div>
+        <span class="sr-only" id="copy-status" aria-live="polite"></span>
+        <p class="tiny-footer result-footer">截图就能发 · 虚拟娱乐 · 仅供参考</p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
