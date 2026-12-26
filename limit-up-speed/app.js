@@ -3,403 +3,273 @@
 
   const { ViewportGuard, AudioEngine, PlatformAdapter } = window.MiniGameShared;
   const Engine = window.LimitUpEngine;
-  const { duration } = Engine;
+  const { points, percent } = Engine;
   const byId = id => document.getElementById(id);
-  const ui = {
-    gameplay: byId('gameplay'), assetName: byId('asset-name'), assetCode: byId('asset-code'),
-    phase: byId('phase'), clockBox: byId('clock-box'), clock: byId('clock'), mute: byId('mute'),
-    quote: byId('quote'), change: byId('change'), price: byId('price'), score: byId('score'),
-    positionValue: byId('position-value'), chart: byId('chart'), trades: byId('trades'),
-    streak: byId('streak'), best: byId('best'), trade: byId('trade'), tradeLabel: byId('trade-label'),
-    tradeDetail: byId('trade-detail'), settlement: byId('settlement'), resultMatch: byId('result-match'),
-    resultTitle: byId('result-title'), resultTaunt: byId('result-taunt'), resultScore: byId('result-score'),
-    resultReturn: byId('result-return'), resultRecord: byId('result-record'), resultRoi: byId('result-roi'),
-    resultBoards: byId('result-boards'), resultWin: byId('result-win'), resultBest: byId('result-best'),
-    resultTrades: byId('result-trades'), resultStreak: byId('result-streak'), autoClose: byId('auto-close'),
-    autoScore: byId('auto-score'), shareText: byId('share-text'), copy: byId('copy'),
-    copyStatus: byId('copy-status'), replay: byId('replay'),
-  };
+  const chart = window.LimitUpChart.create(byId('canvas'));
+  const ui = {};
+  for (const element of document.querySelectorAll('[id]')) ui[element.id] = element;
+  const trade = ui.trade;
+  const recordKey = 'limit-up-speed:' + Engine.rules + ':high-score';
+  const drawKey = 'limit-up-speed:' + Engine.batch + ':draw';
+  const requested = new URLSearchParams(location.search).get('sample');
+  const fixed = Engine.samples.find(sample => sample.id === requested);
+  let pickingState;
+  try {
+    pickingState = JSON.parse(PlatformAdapter.getStorageItem(drawKey, 'null'));
+  } catch (error) {
+    pickingState = null;
+  }
+  const picker = Engine.picker(Engine.samples, Engine.first, pickingState, Math.random);
+  let round;
+  let shown;
+  let animation;
+  let clockFrom = null;
+  let activeMs = 0;
+  let heard = 0;
+  let lastSound = -Infinity;
+  let renderedDays = -1;
+  let resultShown;
+  let storageWrites = Promise.resolve();
 
   ViewportGuard.install();
-  const chart = window.LimitUpChart.create(byId('canvas'));
-  const recordKey = 'limit-up-speed:high-score';
-  let round;
-  let state;
-  let animation;
-  let recordUpdate = Promise.resolve();
-  let handledPointerTrade = false;
-
-  const signed = number => (number > 0 ? '+' : '') + number;
-  const tone = number => number > 0 ? 'up' : number < 0 ? 'down' : 'flat';
-  const pointsBetween = (buy, sell) => Math.round((sell - buy) * 100);
-
-  function text(node, value) {
+  function text(id, value) {
     const string = String(value);
-    if (node.textContent !== string) node.textContent = string;
+    if (ui[id].textContent !== string) ui[id].textContent = string;
   }
 
-  function color(node, value) {
-    if (node.dataset.tone !== value) node.dataset.tone = value;
+  function tone(id, number, limit) {
+    const value = limit ? 'limit' : number > 0 ? 'up' : number < 0 ? 'down' : 'flat';
+    if (ui[id].dataset.tone !== value) ui[id].dataset.tone = value;
   }
 
-  function setGameplayInert(value) {
+  function inert(value) {
     if ('inert' in ui.gameplay) ui.gameplay.inert = value;
-    if (value) {
-      ui.gameplay.setAttribute('aria-hidden', 'true');
-    } else {
-      ui.gameplay.removeAttribute('aria-hidden');
-    }
+    if (value) ui.gameplay.setAttribute('aria-hidden', 'true');
+    else ui.gameplay.removeAttribute('aria-hidden');
+    trade.tabIndex = value ? -1 : 0;
+    ui.mute.tabIndex = value ? -1 : 0;
   }
 
-  function setAllowSelect(node, allow) {
-    if (allow) {
-      node.setAttribute('data-allow-select', '');
-    } else {
-      node.removeAttribute('data-allow-select');
-    }
+  function visibleTime() {
+    if (clockFrom === null) return Math.floor(activeMs / 10);
+    return Math.floor((activeMs + Math.max(0, performance.now() - clockFrom)) / 10);
   }
 
-  function renderTrade() {
-    const { holding, score, trades, best, streak } = state;
-    ui.trade.dataset.side = holding ? 'sell' : 'buy';
-    text(ui.tradeLabel, holding ? '卖出' : '买入');
-    text(ui.score, signed(score));
-    color(ui.score, tone(score));
-    text(ui.trades, trades);
-    text(ui.streak, streak);
-    text(ui.best, best === null ? '--' : signed(best));
-    color(ui.best, tone(best));
-    ui.positionValue.classList.toggle('is-empty', !holding);
+  function playReceipts(frame) {
+    const latest = round.receipts.slice(heard).reverse().find(item =>
+      ['buy', 'fill', 'break-fill', 'sell', 'queue', 'unlocked', 'cancel', 'reserve', 'unreserve'].includes(item.kind));
+    heard = round.receipts.length;
+    if (!latest || latest.day !== frame.day || frame.tick - latest.tick > 30 ||
+        frame.active - lastSound < 80 || AudioEngine.isMuted()) return;
+    lastSound = frame.active;
+    const transaction = ['buy', 'fill', 'break-fill', 'sell'].includes(latest.kind);
+    if (latest.kind === 'sell') AudioEngine.playBuy(1);
+    else if (transaction) AudioEngine.playBuy(0);
+    else AudioEngine.playCountdownTick(false, 5);
+    AudioEngine.vibrate(transaction ? 16 : 8);
+  }
+
+  function dayStrip(node, days, inResult) {
+    node.textContent = '';
+    for (let day = 0; day < 5; day++) {
+      const record = days[day];
+      const item = document.createElement('li');
+      const first = document.createElement('strong');
+      const second = document.createElement('small');
+      if (record) {
+        if (record.sealed) item.dataset.sealed = 'true';
+        first.textContent = inResult ? record.action : percent(record.q);
+        second.textContent = inResult ? points(record.change) : record.held ? '持仓' : '空仓';
+        item.setAttribute('aria-label', '第 ' + (day + 1) + ' 天，' + (record.sealed ? '收板，' : '') +
+          record.action + '，' + percent(record.q) + '，' + points(record.change) + ' 分');
+      } else {
+        first.textContent = '—';
+        item.setAttribute('aria-label', '第 ' + (day + 1) + ' 天尚未收盘');
+      }
+      item.appendChild(first);
+      item.appendChild(second);
+      node.appendChild(item);
+    }
   }
 
   function render(frame) {
-    const holding = state.holding;
-    const ticks = Math.ceil((duration - frame.time) * 10);
-    const wholeSeconds = Math.ceil(ticks / 10);
-    const isOpening = frame.time < 3.0;
-    const isSprint = ticks > 0 && ticks <= 30;
-    const frameTone = frame.isLimitUp ? 'limit' : tone(frame.pct);
-    text(ui.clock, (ticks / 10).toFixed(1));
-    ui.clockBox.classList.toggle('urgent', ticks > 0 && ticks <= 50);
-    ui.clockBox.classList.toggle('sprint', isSprint);
-    ui.trade.classList.toggle('sprint', isSprint);
-    text(ui.phase, isSprint ? '最后' + wholeSeconds + '秒 狂点' : frame.phaseLabel);
-    color(ui.phase, isSprint ? 'limit' : frame.isNearLimitUp ? 'limit' : frameTone);
-    color(ui.quote, frameTone);
-    text(ui.change, (frame.pct >= 0 ? '+' : '') + frame.pct.toFixed(2));
-    text(ui.price, frame.price.toFixed(2));
-    if (holding) {
-      const floating = pointsBetween(holding.pct, frame.pct);
-      text(ui.positionValue, signed(floating));
-      color(ui.positionValue, tone(floating));
-      text(ui.tradeDetail, isSprint ? '最后' + wholeSeconds + '秒 浮盈亏 ' + signed(floating) : '本笔浮盈亏 ' + signed(floating));
-    } else {
-      text(ui.positionValue, '空仓');
-      color(ui.positionValue, 'flat');
-      text(ui.tradeDetail, isSprint ? '最后' + wholeSeconds + '秒 快抢筹!' : isOpening ? '开局暴冲 快上车' : '建立模拟持仓');
+    shown = frame.action;
+    trade.dataset.side = shown.side;
+    trade.setAttribute('aria-disabled', String(shown.id === 'none'));
+    text('trade-label', shown.label);
+    text('trade-detail', shown.detail);
+    text('clock', (Math.ceil((Engine.total - frame.elapsed) / 10) / 10).toFixed(1));
+    text('day-count', '第 ' + (frame.day + 1) + ' / 5 天');
+    text('phase', frame.phase);
+    tone('phase', frame.q, frame.q === 1000);
+    tone('quote', frame.q, frame.q === 1000);
+    text('change', percent(frame.q).slice(0, -1));
+    text('price', frame.price.toFixed(2));
+    text('base-price', '昨收 ' + frame.previousClose.toFixed(2));
+    text('score', points(frame.score));
+    tone('score', frame.score);
+    text('position-label', frame.holding ? (frame.holding.fresh ? '今日买入' : frame.q === -1000 ? '跌停锁仓' : '可卖') :
+      frame.queued ? '排队' : '空仓');
+    text('position-value', frame.holding ? points(frame.holding.floating) : '—');
+    tone('position-value', frame.holding ? frame.holding.floating : 0);
+    text('receipt', frame.queueStalled ? '仍在排 · 可撤' : frame.status);
+    text('depth', frame.depth && frame.tick < 550 ? '模拟封单 · ' + frame.depth : '');
+    ui.chart.classList.toggle('is-sealed', frame.q === 1000 && frame.tick >= 60 && frame.tick < 550);
+    if (renderedDays !== frame.days.length) {
+      dayStrip(ui.days, frame.days, false);
+      renderedDays = frame.days.length;
     }
-
-    if (frame.pct > state.peakPct) state.peakPct = frame.pct;
-
-    // Guaranteed opening surge positive feedback within first 3 seconds.
-    if (!state.openingTriggered && frame.time <= 3.0 && (frame.pct >= 2.8 || frame.time >= 2.2)) {
-      state.openingTriggered = true;
-      chart.reward([{ text: '开局暴涨! 冲!', color: '#FFCB6B' }], frame);
-      chart.flash('surge', frame.time);
-      chart.burst(frame, 'surge');
-      chart.banner('开局起飞', '#FF7E5F', frame.time, 1.15);
-      AudioEngine.playSurge();
-      AudioEngine.vibrate([14, 24, 18]);
-    }
-
-    // Dramatic crash scare around ~10 seconds (7.5s - 13.5s).
-    if (!state.crashTriggered && frame.time >= 7.5 && frame.time <= 13.5 &&
-        (frame.pct <= -3.2 || state.peakPct - frame.pct >= 8.5)) {
-      state.crashTriggered = true;
-      state.crashFlashUntil = frame.time + 0.9;
-      chart.reward([{ text: '暴跌惊吓! 核按钮!', color: '#69F9A8' }], frame);
-      chart.flash('crash', frame.time);
-      chart.burst(frame, 'crash');
-      chart.shake(5.5, frame.time);
-      chart.banner('核按钮跳水', '#00E676', frame.time, 1.35);
-      AudioEngine.playCrash();
-      AudioEngine.vibrate([38, 28, 48]);
-    }
-
-    if (frame.isLimitUp && !state.sealed) {
-      state.currentBoardClaimed = false;
-      if (state.holding) {
-        state.currentBoardClaimed = true;
-        state.boards += 1;
-      }
-      chart.reward([{ text: '涨停封板!', color: '#FFD174' }], frame);
-      chart.flash('limit', frame.time);
-      chart.burst(frame, 'limit');
-      chart.shake(3.2, frame.time);
-      AudioEngine.playLimitUp();
-      AudioEngine.vibrate([24, 28, 42, 24, 30]);
-    } else if (!frame.isLimitUp && state.sealed) {
-      state.breakFlashUntil = frame.time + 0.85;
-      chart.reward([{ text: '炸板! 快跑!', color: '#FF6576' }], frame);
-      chart.flash('break', frame.time);
-      chart.burst(frame, 'break');
-      chart.shake(6.2, frame.time);
-      chart.banner('炸板核弹', '#FF4569', frame.time, 1.3);
-      AudioEngine.playBreakLimit();
-      AudioEngine.vibrate([48, 22, 60]);
-    }
-
-    if (wholeSeconds <= 5 && wholeSeconds > 0 && wholeSeconds !== state.wholeSeconds) {
-      AudioEngine.playCountdownTick(wholeSeconds <= 3, wholeSeconds);
-      if (wholeSeconds <= 3) {
-        chart.banner('最后 ' + wholeSeconds + ' 秒!', '#FFD174', frame.time, 0.82);
-        AudioEngine.vibrate(12);
-      }
-    }
-    state.sealed = frame.isLimitUp;
-    state.wholeSeconds = wholeSeconds;
-    ui.chart.classList.toggle('is-opening', isOpening && !frame.isLimitUp);
-    ui.chart.classList.toggle('is-sealed', frame.isLimitUp);
-    ui.chart.classList.toggle('is-crash', frame.time < state.crashFlashUntil);
-    ui.chart.classList.toggle('is-break', frame.time < state.breakFlashUntil);
-    chart.draw(frame, round, holding);
+    chart.draw(frame);
   }
 
-  function closePosition(frame) {
-    const base = pointsBetween(state.holding.pct, frame.pct);
-    const win = base > 0;
-    const limitBonus = win && frame.pct >= 9.99 ? 200 : 0;
-    if (limitBonus && !state.currentBoardClaimed) {
-      state.currentBoardClaimed = true;
-      state.boards += 1;
-    }
-    state.streak = win ? state.streak + 1 : 0;
-    const streakBonus = win ? 30 * Math.max(0, state.streak - 1) : 0;
-    const gain = base + limitBonus + streakBonus;
-    state.score += gain;
-    state.trades += 1;
-    state.wins += Number(win);
-    state.best = state.best === null ? gain : Math.max(state.best, gain);
-    state.bestStreak = Math.max(state.bestStreak, state.streak);
-    state.holding = null;
-
-    chart.mark('sell', frame);
-    const feedback = gain > 0 ? 'profit' : gain < 0 ? 'loss' : 'buy';
-    const type = limitBonus ? 'limit' : feedback;
-    const entries = [{ text: signed(base), color: win ? '#FF8F9C' : base < 0 ? '#69F9A8' : '#C9CFDF' }];
-    if (limitBonus) entries.push({ text: '封板 +200!', color: '#FFD174' });
-    if (streakBonus) entries.push({ text: '连胜 +' + streakBonus, color: '#FFDFA7' });
-    if (state.tapCombo >= 2) entries.push({ text: '连击 x' + state.tapCombo, color: '#FFE8A9' });
-    chart.reward(entries, frame);
-    chart.flash(type, frame.time);
-    if (win) chart.burst(frame, type);
-    return { gain, type };
+  function persist(operation) {
+    storageWrites = storageWrites.then(operation).catch(() => {});
   }
 
-  function playSale({ type, gain }) {
-    const pitchStep = Math.max(state.streak, state.tapCombo - 1);
-    if (type === 'limit') {
-      AudioEngine.playLimitUp();
-      AudioEngine.vibrate([22, 30, 42]);
-    } else if (type === 'profit') {
-      AudioEngine.playProfit(gain / 700, pitchStep);
-      AudioEngine.vibrate([16, 19, 24]);
-    } else if (type === 'loss') {
-      AudioEngine.playLoss();
-      AudioEngine.vibrate(28);
-    } else {
-      AudioEngine.playBuy(pitchStep);
-      AudioEngine.vibrate(12);
-    }
-  }
-
-  function trade(trustedGesture) {
-    if (state.finished) return;
-    const frame = round.advance((performance.now() - state.started) / 1000);
-    if (frame.time >= duration) {
-      finish(frame);
-      return;
-    }
-
-    if (frame.time - state.lastTradeTime <= 2.5) {
-      state.tapCombo += 1;
-    } else {
-      state.tapCombo = 1;
-    }
-    state.lastTradeTime = frame.time;
-
-    if (trustedGesture && AudioEngine.needsUnlock()) AudioEngine.unlock();
-    if (state.holding) {
-      playSale(closePosition(frame));
-    } else {
-      state.holding = { pct: frame.pct, price: frame.price };
-      chart.mark('buy', frame);
-      if (state.tapCombo >= 2) {
-        chart.reward([{ text: '连击 x' + state.tapCombo, color: '#81F2E2' }], frame);
-      }
-      chart.flash('buy', frame.time);
-      AudioEngine.playBuy(state.tapCombo - 1);
-      AudioEngine.vibrate(Math.min(26, 12 + state.tapCombo * 2));
-    }
-
-    renderTrade();
-    ui.trade.classList.remove('strike');
-    void ui.trade.offsetWidth;
-    ui.trade.classList.add('strike');
-    if (typeof ui.quote.animate === 'function') {
-      ui.quote.animate([{ filter: 'brightness(1.8)' }, { filter: 'brightness(1)' }], { duration: 220 });
-    }
-    render(frame);
-  }
-
-  function titleFor({ trades, score }) {
-    if (trades === 0) return '佛系空仓观望侠';
-    if (score >= 1300) return '涨停敢死队队长';
-    if (score >= 850) return '顶级游资大佬';
-    if (score >= 480) return '打板小游资';
-    if (score >= 180) return '追高吃肉选手';
-    if (score > 0) return '喝汤小韭菜';
-    if (score >= -280) return '绿光韭菜苗';
-    if (score >= -650) return '反指老韭菜';
-    return '天台见兄弟';
-  }
-
-  function tauntFor({ trades, score }) {
-    if (trades === 0) return '空仓躲过一劫，你敢点一下吗？';
-    if (score >= 850) return '这手速游资看了都发抖，你敢晒你的吗？';
-    if (score >= 480) return '差点连板起飞，你敢晒你的吗？';
-    if (score >= 180) return '刚吃口大肉就飘了？你敢晒你的吗？';
-    if (score > 0) return '勉强喝口热汤没被割，你敢晒你的吗？';
-    if (score >= -280) return '我先去角落冷静一下，你敢晒你的吗？';
-    return '天台风有点大，有比我更惨的吗？你敢晒你的吗？';
-  }
-
-  function updateRecord(score) {
-    const finishedRound = round;
-    text(ui.resultRecord, '历史最高 · 读取中');
-    recordUpdate = recordUpdate.then(async () => {
+  function showResult(frame) {
+    if (resultShown) return;
+    resultShown = true;
+    const completed = round;
+    const result = frame.result;
+    const source = completed.sample.id === Engine.practice.id ? '纯模拟练习局' : '纯模拟';
+    const roi = percent(result.score);
+    text('result-match', completed.sample.name + ' · ' + source);
+    text('result-title', result.title);
+    text('result-story', result.story);
+    text('result-score', points(result.score));
+    tone('result-score', result.score);
+    text('result-return', '10,000 → ' + result.value.toLocaleString('en-US') + '（' + roi + '）');
+    tone('result-return', result.score);
+    text('result-boards', result.longest + ' 板');
+    text('result-trades', result.sells);
+    text('result-win', result.sells ? Math.round(result.wins / result.sells * 100) + '%' : '—');
+    text('result-best', result.best === null ? '—' : points(result.best));
+    ui['mark-to-market'].hidden = !result.estimated;
+    dayStrip(ui['result-days'], frame.days, true);
+    text('share-text', '我在虚构标的「' + completed.sample.name + '」五天 ' + points(result.score) +
+      ' 模拟积分（' + roi + '），最长拿住 ' + result.longest + ' 板，称号「' + result.title + '」。' +
+      result.story + '。' + source + ' · 模拟排队 · 不构成投资建议。');
+    text('result-record', '历史最高 · —');
+    persist(async () => {
       const stored = await PlatformAdapter.getStorageItem(recordKey, null);
       const record = Number(stored);
-      const isRecord = stored === null || !Number.isFinite(record) || score > record;
-      if (round === finishedRound) {
-        text(ui.resultRecord, '历史最高 ' + signed(isRecord ? score : record) + (isRecord ? ' · 新纪录' : ''));
-      }
-      if (isRecord) await PlatformAdapter.setStorageItem(recordKey, score);
+      const improved = stored === null || !Number.isFinite(record) || result.score > record;
+      if (improved) await PlatformAdapter.setStorageItem(recordKey, result.score);
+      if (round === completed) text('result-record', '历史最高 ' + points(improved ? result.score : record) + (improved ? ' · 新纪录' : ''));
     });
-  }
-
-  function finish(frame) {
-    state.finished = true;
-    cancelAnimationFrame(animation);
-    const automatic = state.holding ? closePosition(frame) : null;
-    renderTrade();
-    render(frame);
-
-    const { score, trades, wins, best, bestStreak, boards } = state;
-    const title = titleFor(state);
-    const taunt = tauntFor(state);
-    const { name, code } = round.asset;
-    const capital = 10000 + score;
-    const roiText = (score > 0 ? '+' : '') + (score / 100).toFixed(2) + '%';
-    const boardText = boards + '板';
-    text(ui.resultMatch, name + ' ' + code + ' · ' + round.scriptName);
-    text(ui.resultTitle, title);
-    text(ui.resultTaunt, taunt);
-    text(ui.resultScore, signed(score));
-    color(ui.resultScore, tone(score));
-    text(ui.resultReturn, '模拟1万 → ' + capital + '（' + roiText + '）');
-    color(ui.resultReturn, tone(score));
-    updateRecord(score);
-    text(ui.resultRoi, roiText);
-    color(ui.resultRoi, tone(score));
-    text(ui.resultBoards, boardText);
-    color(ui.resultBoards, boards > 0 ? 'limit' : 'flat');
-    text(ui.resultWin, trades ? Math.round(wins / trades * 100) + '%' : '--');
-    text(ui.resultBest, best === null ? '--' : signed(best));
-    color(ui.resultBest, tone(best));
-    text(ui.resultTrades, trades);
-    text(ui.resultStreak, bestStreak);
-    ui.autoClose.hidden = !automatic;
-    if (automatic) text(ui.autoScore, signed(automatic.gain));
-    text(ui.shareText, '我在虚构标的「' + name + '」30秒打出 ' + signed(score) + ' 模拟积分（' + roiText + '，' + boardText + '），喜提「' + title + '」！' + taunt + '（虚拟模拟·不构成投资建议）');
-    setGameplayInert(true);
+    inert(true);
     ui.settlement.hidden = false;
     ui.replay.focus({ preventScroll: true });
-    AudioEngine.playFinish(score > 0);
+    if (frame.active - lastSound >= 80) AudioEngine.playFinish(result.score > 0);
   }
 
-  function tick(now) {
-    const frame = round.advance((now - state.started) / 1000);
-    if (frame.time >= duration) {
-      finish(frame);
-      return;
-    }
+  function renderRound() {
+    const frame = round.read();
     render(frame);
-    animation = requestAnimationFrame(tick);
+    playReceipts(frame);
+    if (frame.finished) showResult(frame);
+  }
+
+  function tick() {
+    if (document.hidden) return;
+    round.advance(visibleTime());
+    renderRound();
+    if (!resultShown) animation = requestAnimationFrame(tick);
   }
 
   function start() {
-    const replaying = Boolean(round);
+    const replay = Boolean(round);
     cancelAnimationFrame(animation);
-    round = Engine.create(round);
-    state = { started: performance.now(), holding: null, score: 0, trades: 0, wins: 0,
-      streak: 0, bestStreak: 0, boards: 0, currentBoardClaimed: false, tapCombo: 0,
-      lastTradeTime: -10, peakPct: 0, openingTriggered: false, crashTriggered: false,
-      crashFlashUntil: 0, breakFlashUntil: 0, best: null, sealed: false,
-      wholeSeconds: duration, finished: false };
-    handledPointerTrade = false;
-    text(ui.assetName, round.asset.name);
-    text(ui.assetCode, round.asset.code);
+    const sample = fixed || picker.draw();
+    if (!fixed) {
+      const state = JSON.stringify(picker.state());
+      persist(() => PlatformAdapter.setStorageItem(drawKey, state));
+    }
+    round = Engine.create(sample, Engine.batch);
+    activeMs = 0;
+    clockFrom = document.hidden ? null : performance.now();
+    heard = 0;
+    lastSound = -Infinity;
+    renderedDays = -1;
+    resultShown = false;
+    text('asset-name', sample.name);
+    text('source', sample.id === Engine.practice.id ? '纯模拟练习局 · 虚构标的' : '纯模拟 · 虚构标的');
     ui.copy.disabled = false;
     ui.copy.classList.remove('copied');
-    text(ui.copy, '复制战绩文案');
-    text(ui.copyStatus, '');
-    ui.shareText.removeAttribute('data-allow-select');
-    ui.trade.classList.remove('strike', 'sprint');
-    ui.clockBox.classList.remove('urgent', 'sprint');
-    ui.chart.classList.remove('is-opening', 'is-sealed', 'is-crash', 'is-break');
+    text('copy', '复制战绩文案');
+    text('copy-status', '');
+    ui['share-text'].removeAttribute('data-allow-select');
+    trade.classList.remove('strike');
+    ui['result-card'].scrollTop = 0;
     ui.settlement.hidden = true;
-    setGameplayInert(false);
-    chart.reset();
-    renderTrade();
-    render(round.advance(0));
-    if (replaying) ui.trade.focus({ preventScroll: true });
-    animation = requestAnimationFrame(tick);
+    inert(false);
+    renderRound();
+    if (replay) trade.focus({ preventScroll: true });
+    if (!document.hidden) animation = requestAnimationFrame(tick);
   }
 
-  ui.trade.addEventListener('pointerdown', event => {
-    if (!event.isPrimary || event.button !== 0) return;
-    event.preventDefault();
-    handledPointerTrade = true;
-    trade(event.isTrusted);
-  });
-
-  ui.trade.addEventListener('pointerup', event => {
-    // Touch activation can arrive on release. The trade itself has already executed.
-    if (event.isTrusted && event.isPrimary && event.pointerType !== 'mouse' && handledPointerTrade &&
-        !state.finished && AudioEngine.needsUnlock()) AudioEngine.unlock();
-  });
-
-  ui.trade.addEventListener('pointercancel', event => {
-    if (event.isPrimary) handledPointerTrade = false;
-  });
-
-  ui.trade.addEventListener('click', event => {
-    const pointerClick = event.isTrusted && (event.pointerType || event.detail > 0);
-    if (pointerClick && handledPointerTrade) {
-      handledPointerTrade = false;
-      return;
+  function press(trusted) {
+    if (resultShown || document.hidden) return;
+    if (trusted && AudioEngine.needsUnlock()) AudioEngine.unlock();
+    const accepted = round.press(shown, visibleTime());
+    if (accepted) {
+      trade.classList.remove('strike');
+      void trade.offsetWidth;
+      trade.classList.add('strike');
+      if (typeof ui.quote.animate === 'function') {
+        ui.quote.animate([{ opacity: 0.74 }, { opacity: 1 }], { duration: 180 });
+      }
     }
-    trade(event.isTrusted);
+    renderRound();
+  }
+
+  const release = event => {
+    if (event.isTrusted && !resultShown && AudioEngine.needsUnlock()) AudioEngine.unlock();
+  };
+  if ('PointerEvent' in window) {
+    trade.addEventListener('pointerdown', event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      event.preventDefault();
+      press(event.isTrusted);
+    });
+    trade.addEventListener('pointerup', release);
+  } else {
+    trade.addEventListener('touchstart', event => {
+      if (event.touches.length !== 1) return;
+      event.preventDefault();
+      press(event.isTrusted);
+    }, { passive: false });
+    trade.addEventListener('touchend', release);
+  }
+
+  trade.addEventListener('click', event => {
+    // Physical pointer/touch activations were already handled on press.
+    if ('PointerEvent' in window && (event.pointerType || event.detail > 0)) return;
+    press(event.isTrusted);
   });
 
   document.addEventListener('keydown', event => {
-    if (state.finished) return;
-    const isTradeKey = event.code === 'Space' && (!(event.target instanceof HTMLButtonElement) || event.target === ui.trade);
-    if (!isTradeKey && !(event.key === 'Enter' && event.target === ui.trade)) return;
+    if (resultShown) return;
+    const isButton = event.target instanceof HTMLButtonElement;
+    if (event.key !== 'Enter' || event.target !== trade) {
+      if (event.code !== 'Space' && event.key !== ' ' || (isButton && event.target !== trade)) return;
+    }
     event.preventDefault();
-    if (!event.repeat) trade(event.isTrusted);
+    if (!event.repeat) press(event.isTrusted);
   });
+
+  document.addEventListener('visibilitychange', () => {
+    cancelAnimationFrame(animation);
+    if (document.hidden) {
+      // Preserve the most recently visible tick even if suspension delayed this event.
+      activeMs = round.read().active * 10;
+      clockFrom = null;
+    } else if (!resultShown) {
+      clockFrom = performance.now();
+      animation = requestAnimationFrame(tick);
+    }
+  });
+  window.addEventListener('resize', () => { if (resultShown) render(round.read()); });
 
   ui.mute.addEventListener('click', () => {
     const muted = AudioEngine.toggleMute();
@@ -410,22 +280,22 @@
   });
 
   ui.copy.addEventListener('click', async () => {
-    const finishedRound = round;
+    const copiedRound = round;
     ui.copy.disabled = true;
     let copied = false;
     try {
-      copied = (await PlatformAdapter.copyText(ui.shareText.textContent)).ok;
+      copied = (await PlatformAdapter.copyText(ui['share-text'].textContent)).ok;
     } catch (error) {
-      console.warn('[LimitUpApp] copy-share-text', { name: error && error.name });
-    } finally {
-      if (round === finishedRound) ui.copy.disabled = false;
+      copied = false;
     }
-    if (round !== finishedRound) return;
+    if (round !== copiedRound) return;
+    ui.copy.disabled = false;
     const feedback = copied ? '已复制' : '复制失败，可长按上方文案复制';
     ui.copy.classList.toggle('copied', copied);
-    setAllowSelect(ui.shareText, !copied);
-    text(ui.copy, feedback);
-    text(ui.copyStatus, feedback);
+    if (!copied) ui['share-text'].setAttribute('data-allow-select', '');
+    else ui['share-text'].removeAttribute('data-allow-select');
+    text('copy', feedback);
+    text('copy-status', feedback);
   });
 
   ui.replay.addEventListener('click', () => {
@@ -434,5 +304,10 @@
   });
 
   window.LimitUpApp = { restart: start };
+  if (fixed) {
+    window.LimitUpApp.inspect = () => JSON.parse(JSON.stringify({
+      batch: round.batch, id: round.sample.id, rules: Engine.rules, receipts: round.receipts, inputs: round.inputs
+    }));
+  }
   start();
 })();

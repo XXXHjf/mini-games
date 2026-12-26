@@ -5,30 +5,28 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="theme-color" content="#07090F">
-  <title>30秒，你能把1万炒到多少？ · 涨停手速模拟器</title>
+  <title>五日连板挑战 · 涨停手速模拟器</title>
   <link rel="stylesheet" href="../shared/mobile-base.css">
   <link rel="stylesheet" href="./styles.css">
   <script defer src="../shared/viewport-guard.js"></script>
   <script defer src="../shared/audio-engine.js"></script>
   <script defer src="../shared/platform-adapter.js"></script>
+  <script defer src="./pattern-pack.js"></script>
   <script defer src="./market-engine.js"></script>
   <script defer src="./chart-renderer.js"></script>
   <script defer src="./app.js"></script>
 </head>
 <body>
   <main class="mobile-stage game-stage">
-    <section class="gameplay" id="gameplay" aria-label="模拟对局">
+    <section class="gameplay" id="gameplay" aria-label="五日模拟对局">
       <header class="game-header" id="game-header">
         <div class="instrument">
-          <h1 class="game-name">30秒，你能把1万炒到多少？</h1>
-          <div class="instrument-line">
-            <strong id="asset-name"></strong>
-            <span id="asset-code" class="asset-code"></span>
-          </div>
+          <h1 class="game-name">30 秒过 5 天，你能拿住几板？</h1>
+          <div class="instrument-line"><strong id="asset-name"></strong></div>
         </div>
         <div class="header-controls">
-          <div class="clock-box" id="clock-box">
-            <span class="clock-label">剩余</span><span id="clock" role="timer">30.0</span><span class="clock-unit">秒</span>
+          <div class="clock-box">
+            <span id="clock" role="timer">30.0</span><span class="clock-unit">秒</span>
           </div>
           <button class="mute-button" id="mute" type="button" aria-label="静音" aria-pressed="false" title="静音">
             <span class="speaker" aria-hidden="true"><i></i></span>
@@ -36,78 +34,76 @@
         </div>
       </header>
 
-      <section class="market" aria-label="实时价格与积分">
+      <div class="calendar">
+        <strong id="day-count">第 1 / 5 天</strong>
+        <ol class="day-strip" id="days" aria-label="五日收盘"></ol>
+      </div>
+
+      <section class="market" aria-label="模拟报价与账户">
         <div class="market-caption">
           <span class="phase" id="phase"></span>
-          <span class="sim-tag">纯模拟 · 虚构标的</span>
+          <span class="sim-tag" id="source">纯模拟 · 虚构标的</span>
         </div>
         <div class="quote" id="quote" data-tone="flat">
           <div class="change"><strong id="change">+0.00</strong><span>%</span></div>
-          <div class="price"><span>模拟价格</span><strong id="price">100.00</strong></div>
+          <div class="price"><span>模拟指数</span><strong id="price">100.00</strong></div>
         </div>
         <div class="scoreboard">
           <div class="score-item">
-            <span>累计模拟积分</span><strong id="score" data-tone="flat">0</strong>
+            <span>总盈亏</span><strong id="score" data-tone="flat">0</strong>
           </div>
           <div class="score-item position-item">
-            <span>持仓浮盈亏</span><strong id="position-value" data-tone="flat">空仓</strong>
+            <span id="position-label">空仓</span><strong id="position-value" data-tone="flat">—</strong>
           </div>
         </div>
       </section>
 
-      <section class="chart" id="chart" aria-label="模拟价格走势">
+      <section class="chart" id="chart" aria-label="当日模拟走势">
         <div class="chart-header">
-          <h2>实时走势</h2>
-          <span class="chart-key"><i aria-hidden="true"></i>0.8 秒 K 线</span>
+          <h2>当日分时</h2><span class="chart-key" id="base-price">昨收 100.00</span>
         </div>
-        <div class="plot"><canvas id="canvas" role="img" aria-label="模拟价格折线和 K 线图"></canvas></div>
+        <div class="plot"><canvas id="canvas" role="img" aria-label="当日模拟涨跌幅与成交标记"></canvas></div>
       </section>
 
-      <section class="trade-controls" id="trade-controls" aria-label="交易操作">
+      <section class="trade-controls" id="trade-controls" aria-label="模拟交易操作">
         <div class="trade-stats">
-          <span>成交 <b id="trades">0</b></span>
-          <span>连胜 <b id="streak">0</b></span>
-          <span>最佳 <b id="best" data-tone="flat">--</b></span>
+          <span id="receipt" aria-live="polite"></span><span id="depth"></span>
         </div>
-        <button class="trade-button" id="trade" type="button" data-side="buy">
-          <span class="trade-label" id="trade-label">买入</span>
-          <span class="trade-detail" id="trade-detail">建立模拟持仓</span>
+        <button class="trade-button" id="trade" type="button" data-side="wait" aria-disabled="true">
+          <span class="trade-label" id="trade-label">首攻揭晓</span>
+          <span class="trade-detail" id="trade-detail">首攻达到 +7.50% 后接手</span>
         </button>
       </section>
-      <footer class="legal" id="legal">虚拟模拟·不构成投资建议 · 虚构标的 · 模拟积分</footer>
+      <footer class="legal" id="legal">模拟积分 · 不构成投资建议</footer>
     </section>
 
     <section class="settlement" id="settlement" role="dialog" aria-modal="true" aria-labelledby="result-title" hidden>
       <div class="result-card" id="result-card" data-allow-scroll>
         <header class="result-heading">
-          <span class="result-kicker">虚拟战绩卡 · 模拟盘封神榜</span>
+          <span class="result-kicker">五日连板挑战</span>
           <p id="result-match"></p>
           <h2 id="result-title"></h2>
-          <p class="result-taunt" id="result-taunt"></p>
+          <p class="result-taunt" id="result-story"></p>
         </header>
         <div class="result-score">
-          <span class="result-score-label">总模拟积分</span>
+          <span class="result-score-label">五日模拟积分</span>
           <strong id="result-score" data-tone="flat">0</strong>
-          <span class="result-return" id="result-return">模拟1万 → 10000（+0.00%）</span>
+          <span class="result-return" id="result-return"></span>
           <span class="best-badge" id="result-record"></span>
         </div>
+        <ol class="day-strip result-days" id="result-days" aria-label="五日模拟战绩"></ol>
         <dl class="result-stats">
-          <div><dt>模拟收益</dt><dd id="result-roi"></dd></div>
-          <div><dt>连板数</dt><dd id="result-boards"></dd></div>
+          <div><dt>最长拿住</dt><dd id="result-boards"></dd></div>
+          <div><dt>已卖笔数</dt><dd id="result-trades"></dd></div>
           <div><dt>胜率</dt><dd id="result-win"></dd></div>
           <div><dt>最佳一笔</dt><dd id="result-best"></dd></div>
-          <div><dt>成交笔数</dt><dd id="result-trades"></dd></div>
-          <div><dt>最高连胜</dt><dd id="result-streak"></dd></div>
         </dl>
-        <p class="auto-close" id="auto-close" hidden>尾盘自动结算 <strong id="auto-score"></strong></p>
-        <div class="share-box">
-          <span>晒图战绩文案</span>
-          <p id="share-text"></p>
-        </div>
+        <p class="auto-close" id="mark-to-market" hidden>收盘估值 · 未卖出</p>
+        <div class="share-box"><p id="share-text"></p></div>
         <button class="copy-button" id="copy" type="button">复制战绩文案</button>
         <span class="sr-only" id="copy-status" aria-live="polite"></span>
         <button class="replay-button" id="replay" type="button">再来一局 <span aria-hidden="true">↻</span></button>
-        <p class="legal">虚拟模拟·不构成投资建议 · 虚构标的</p>
+        <p class="legal">纯模拟 · 虚构标的 · 模拟排队 · 不构成投资建议</p>
       </div>
     </section>
   </main>
