@@ -14,7 +14,7 @@ body {
 .squish-stage {
   display: flex;
   flex-direction: column;
-  background: radial-gradient(circle at 50% 36%, #fffaf5 0%, #fcebe1 54%, #f4d6c9 100%);
+  background: radial-gradient(circle at 50% 34%, #fff8f2 0%, #f6dfd3 54%, #e9c2b4 100%);
   color: #4f3129;
   overflow: hidden;
 }
@@ -265,6 +265,14 @@ body {
 
 .shell-status.is-broken .shell-dot {
   background: #87c4a0;
+}
+
+.shell-status.is-bursting .shell-dot {
+  background: #ff5d78;
+}
+
+.shell-status.is-coalescing .shell-dot {
+  background: #6f9cf5;
 }
 
 .toast-msg {
