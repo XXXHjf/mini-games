@@ -325,6 +325,10 @@
   transform: scaleX(1);
 }
 
+.timer-fill.is-reading {
+  background: #00c2a8;
+}
+
 .timer-fill.is-urgent {
   background: #e63946;
 }
@@ -348,14 +352,20 @@
 }
 
 .timer-badge {
-  min-width: 42px;
+  min-width: 58px;
   text-align: center;
+  white-space: nowrap;
   padding: 4px 9px;
   border-radius: 999px;
   background: rgba(22, 19, 33, 0.09);
   color: #161321;
   font-size: 13px;
   font-weight: 900;
+}
+
+.timer-badge.is-reading {
+  background: rgba(0, 194, 168, 0.22);
+  color: #161321;
 }
 
 .timer-badge.is-urgent {

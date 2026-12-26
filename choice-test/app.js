@@ -186,12 +186,15 @@
 
   function startCountdown() {
     stopCountdown();
+    var totalSeconds = Math.max(1, Number(data.QUESTION_SECONDS) || 15);
+    var readingSeconds = Math.max(0, Number(data.READING_SECONDS) || 0);
+    var inReading = readingSeconds > 0;
     questionStartTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    lastWholeSec = data.QUESTION_SECONDS;
+    lastWholeSec = totalSeconds;
     nodes.timerFill.style.transform = 'scaleX(1)';
-    nodes.timerFill.className = 'timer-fill';
-    nodes.timerBadge.textContent = data.QUESTION_SECONDS + 's';
-    nodes.timerBadge.className = 'timer-badge';
+    nodes.timerFill.className = inReading ? 'timer-fill is-reading' : 'timer-fill';
+    nodes.timerBadge.textContent = inReading ? '阅读中' : totalSeconds + 's';
+    nodes.timerBadge.className = inReading ? 'timer-badge is-reading' : 'timer-badge';
 
     function step(now) {
       countdownRaf = 0;
@@ -200,19 +203,36 @@
       }
       var currentTime = typeof now === 'number' ? now : Date.now();
       var elapsedSec = (currentTime - questionStartTime) / 1000;
-      var remain = Math.max(0, data.QUESTION_SECONDS - elapsedSec);
-      var ratio = remain / data.QUESTION_SECONDS;
+
+      if (elapsedSec < readingSeconds) {
+        countdownRaf = window.requestAnimationFrame(step);
+        return;
+      }
+
+      var countdownElapsed = elapsedSec - readingSeconds;
+      var remain = Math.max(0, totalSeconds - countdownElapsed);
+      var ratio = remain / totalSeconds;
       nodes.timerFill.style.transform = 'scaleX(' + ratio.toFixed(4) + ')';
 
       var whole = Math.ceil(remain);
-      if (whole !== lastWholeSec && whole >= 0) {
+      var changed = false;
+      if (inReading) {
+        inReading = false;
         lastWholeSec = whole;
+        changed = true;
+        nodes.timerFill.className = 'timer-fill';
         nodes.timerBadge.textContent = whole + 's';
-        if (whole <= 2 && whole > 0) {
-          nodes.timerFill.className = 'timer-fill is-urgent';
-          nodes.timerBadge.className = 'timer-badge is-urgent';
-          playSfx('tick');
-        }
+        nodes.timerBadge.className = 'timer-badge';
+      } else if (whole !== lastWholeSec && whole >= 0) {
+        lastWholeSec = whole;
+        changed = true;
+        nodes.timerBadge.textContent = whole + 's';
+      }
+
+      if (changed && whole <= 2 && whole > 0) {
+        nodes.timerFill.className = 'timer-fill is-urgent';
+        nodes.timerBadge.className = 'timer-badge is-urgent';
+        playSfx('tick');
       }
 
       if (remain <= 0) {
